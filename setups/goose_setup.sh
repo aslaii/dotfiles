@@ -17,7 +17,7 @@ EXCLUDE_FOLDERS="node_modules .git"
 
 # ---- END CONFIGURATION ----
 
-switch_github_account "aslaii" "Jericho Bermas" "jericho.bermas@gooselaw.com"
+switch_github_account "gooselaw-immigration" "Jericho Bermas" "jericho.bermas@gooselaw.com"
 
 echo "Stopping all Node.js and PHP Artisan processes..."
 pkill -f "node"
