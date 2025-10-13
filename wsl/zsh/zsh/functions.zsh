@@ -58,20 +58,23 @@ function ensure_lts_node() {
 }
 
 function set_shell_theme() {
-  local omp_flavor
-  if [[ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" == "Dark" ]]; then
+  local defaults_result omp_flavor omp_theme_filename
+  defaults_result="$(defaults read -g AppleInterfaceStyle 2>/dev/null || true)"
+  if [[ "$defaults_result" == "Dark" ]]; then
     omp_flavor="mocha"
+    omp_theme_filename="catppuccin.omp.json"
     export BAT_THEME="Catppuccin-Mocha"
   else
     omp_flavor="latte"
+    omp_theme_filename="catppuccin_latte.omp.json"
     export BAT_THEME="Catppuccin-Latte"
   fi
 
   local omp_config_path
   if $IS_MAC; then
-    omp_config_path="$(brew --prefix oh-my-posh)/themes/catppuccin_${omp_flavor}.omp.json"
+    omp_config_path="$(brew --prefix oh-my-posh)/themes/${omp_theme_filename}"
   else
-    omp_config_path="$HOME/.cache/oh-my-posh/themes/catppuccin_${omp_flavor}.omp.json"
+    omp_config_path="$HOME/.cache/oh-my-posh/themes/${omp_theme_filename}"
   fi
 
   if [ -f "$omp_config_path" ]; then
