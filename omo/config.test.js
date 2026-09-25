@@ -6,16 +6,16 @@ const settingsFile = new URL("./agent/settings.json", import.meta.url);
 const config = async () => Bun.JSONC.parse(await readFile(configFile, "utf8"));
 const settings = async () => JSON.parse(await readFile(settingsFile, "utf8"));
 
-test("portable Native routing starts on Sonnet and saves GPT quota on bulk work", async () => {
+test("portable Native routing starts on Sonnet and routes deep work to GPT", async () => {
   const native = await config();
   const engine = await settings();
   expect(native.model_profile).toBe("anthropic-subscription/claude-sonnet-5:medium");
   expect(native.categories["deep-low"].models[0]).toEqual({
-    model: "opencode-go/deepseek-v4.1-flash",
-    reasoning: "high",
+    model: "chatgpt-subscription/gpt-6-sol",
+    reasoning: "medium",
   });
   expect(native.categories.quick.models[0]).toEqual({
-    model: "opencode-go/deepseek-v4.1-flash",
+    model: "chatgpt-subscription/gpt-6-luna",
     reasoning: "low",
   });
   expect(native.categories["visual-engineering"].models[0].model).toBe(
@@ -50,13 +50,13 @@ test("premium models stay on high-impact categories and plan agents", async () =
   }
 });
 
-test("JR profile reserves Astra for fallback and keeps quick tasks on OpenCode Go", async () => {
+test("JR profile reserves Astra for fallback and routes quick tasks to Luna", async () => {
   const native = await config();
   expect(native.categories.ultrabrain.models[1].model).toBe("chatgpt-subscription/gpt-6-astra");
   expect(native.categories.quick.models[0].model).toBe(
-    "opencode-go/deepseek-v4.1-flash",
+    "chatgpt-subscription/gpt-6-luna",
   );
-  expect(native.categories.quick.models[1].model).toBe("chatgpt-subscription/gpt-6-luna");
+  expect(native.categories.quick.models[1].model).toBe("opencode-go/deepseek-v4.1-flash");
   expect(Object.keys(native.profiles)).toEqual(["opus-main"]);
 });
 
