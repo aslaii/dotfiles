@@ -19,10 +19,12 @@ bun ~/dotfiles/omo/restore.mjs
 bash ~/dotfiles/omo/launch.sh
 ```
 
-In OMO, authenticate OpenAI Codex and Claude with `/login`, then review and
+In OMO, authenticate OpenCode Go, OpenAI Codex, and Claude with `/login`, then review and
 enable the imported hooks with `/hooks`. Hook trust is deliberately local to
 each computer. Restart OMO after restoring; resumed sessions may retain an
 older model selection and do not reload the new startup rules.
+OpenCode Go provides the three configured routine models with the existing
+`opencode-go` login. Restart OMO to load changed model routes.
 
 The required version is recorded in `restore.json`. Update that pin with the
 configuration when upgrading OMO; restore checks the exact installed version.
@@ -73,7 +75,7 @@ bun ~/dotfiles/omo/restore.mjs --home "/tmp/omo test home" --skip-packages
 |---|---|
 | `omo.jsonc` | `~/.omo/omo.jsonc`: native model routes, profiles, and task/team limits |
 | `agent/settings.json` | `~/.omo/agent/settings.json`: models, fallbacks, package sources, skill exclusions, permission settings, and UI preferences |
-| `agent/models.json` | `~/.omo/agent/models.json`: the temporary Command Code DeepSeek V4.1 thinking override |
+| OpenCode Go models | Built into OMO; no additional provider package is required |
 | `agent/hooks.json` | `~/.omo/agent/hooks.json`: `rtk hook claude`, before Bash calls, with 10-second timeout |
 | Native and bundled skills | Loaded from `~/.omo/agent/skills` and the pinned OMO installation, excluding imported snapshots and auxiliary Caveman names |
 | Ponytail package skills | Six skills loaded from `@dietrichgebert/ponytail@4.9.0`, with package-local Caveman exclusions |
@@ -87,18 +89,17 @@ bun ~/dotfiles/omo/restore.mjs --home "/tmp/omo test home" --skip-packages
 | Role | Model | Reasoning |
 |---|---|---|
 | Main session, including native planning | Claude Sonnet 5 | `medium` |
-| Quick | Command Code DeepSeek V4.1 Flash | `low` |
-| Explore, Librarian, Deep-low, Unspecified-low | Command Code DeepSeek V4.1 Flash | `low`, `medium`, or `high` |
+| Quick | OpenCode Go DeepSeek V4.1 Flash | `low` |
+| Explore, Librarian, Deep-low, Unspecified-low | OpenCode Go DeepSeek V4.1 Flash | `low`, `medium`, or `high` |
 | Architect, Visual-engineering, Unspecified-high, Plan-consultant | Claude Opus 5.5 | `medium` or `high` |
 | Deep-high, Ultrabrain, Plan-reviewer, Artistry | Claude Opus 5.5 | `medium` or `high` |
 | Writing | Claude Sonnet 5 | `medium` |
 
-The only Command Code routes are DeepSeek V4.1 Flash, GLM-5.3 Flash, and
-Muse Spark 1.3 Contributor. Routine delegated work starts on Command Code;
+The only Go routes are DeepSeek V4.1 Flash, GLM-5.3 Flash, and
+Muse Spark 1.3 Contributor. Routine delegated work starts on Go DeepSeek;
 high-impact work starts on Claude and can fall back to GPT. No automatic
 route uses a GPT Fast tier.
-The tracked `agent/models.json` override restores DeepSeek V4.1's reasoning
-levels for the pinned provider package.
+GLM is limited to selected routes with reasoning control off.
 
 The optional `opus-main` overlay sets the main model to Claude Opus 5.5
 at `medium`; launch with `OMO_PROFILE=opus-main` when Sonnet is not enough.
@@ -106,7 +107,7 @@ It does not change the delegated routes.
 
 The main-session retry chain switches from Sonnet 5 to Opus 5.5 at `medium`
 on an eligible failure. Opus has no automatic fallback: exhausting Claude
-cannot automatically switch the main session to GPT or Command Code. GPT
+cannot automatically switch the main session to GPT or Go. GPT
 remains a fallback for selected delegated routes. Native retry reacts to
 failures; it does not reserve subscription usage in advance. Restore removes
 previous managed fallback chains while retaining unrelated user-defined chains.

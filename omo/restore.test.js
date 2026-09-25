@@ -701,7 +701,7 @@ test("portable restore installs the current Native profile and fallback", async 
   expect(native.profiles["opus-main"].model_profile).toBe(
     "anthropic-subscription/claude-opus-5-5:medium",
   )
-  expect(native.categories.quick.models[0].model).toBe("commandcode/deepseek/deepseek-v4.1-flash")
+  expect(native.categories.quick.models[0].model).toBe("opencode-go/deepseek-v4.1-flash")
   expect(engine.retry.fallbackChains["anthropic-subscription/claude-sonnet-5"]).toEqual([
     "anthropic-subscription/claude-opus-5-5:medium",
   ])
