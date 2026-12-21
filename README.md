@@ -60,6 +60,7 @@ The `omp/` directory mirrors the portable parts of `~/.omp`:
 | Path | Contents |
 |------|----------|
 | `omp/agent/config.yml` | Model roles across Claude, Codex, OpenCode Go, and Antigravity; fallbacks, isolation, JR skills, and UI preferences |
+| `omp/agent/mcp.json` | MCP servers: read-only Slack through Claude Code's login (needs `~/joyride/dr-lab`), and Maestro (disabled). Tracked in git, so never put secrets here |
 | `omp/agent/agents/*.md` | Portable planner, Terra, verifier, and researcher prompts |
 | `omp/agent/skills/omp-prompt/` | OMP-only prompt refinement skill |
 | `omp/plugins/package.json` | Installed plugin sources: Ponytail and pi-comment-checker |
