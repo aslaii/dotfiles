@@ -42,6 +42,11 @@ skills:
     - investigate
     - pr-review
     - slack-via-claude-code
+    - slack-api
+    - explain
+    - hermes-watch-omp
+    - ticket-run-omp
+    - dr-batch-omp
     - verify-accepted-trip-race
     - verify-backend
 modelRoles:
@@ -49,19 +54,18 @@ modelRoles:
   plan: anthropic/claude-fable-5-2:high
   planner: anthropic/claude-fable-5-2:high
   slow: anthropic/claude-opus-5-6:high
-  task: opencode-go/glm-5.3:high
+  task: opencode-go/deepseek-v4.1-flash:high
   review: anthropic/claude-sonnet-5-6:high
   verify: anthropic/claude-sonnet-5-6:medium
-  vision: antigravity-cli/gemini-4-hydrogen:medium
-  advisor: antigravity-cli/gemini-4-hydrogen:medium
-  research: antigravity-cli/gemini-4-hydrogen:medium
+  vision: stencil/meta/muse-glimmer-1.5:medium
+  advisor: stencil/meta/muse-glimmer-1.5:medium
+  research: stencil/meta/muse-glimmer-1.5:medium
   smol: opencode-go/deepseek-v4.1-flash:low
-  tiny: opencode-go/glm-5.3-flash:low
-  commit: opencode-go/glm-5.3-flash:low
-  memory: opencode-go/glm-5.3-flash:low
+  tiny: stencil/meta/muse-glimmer-1.5:low
+  commit: stencil/meta/muse-glimmer-1.5:low
+  memory: stencil/meta/muse-glimmer-1.5:low
 defaultThinkingLevel: medium
 tier:
-  openai: priority
   subagent: inherit
   anthropic: none
   advisor: inherit
@@ -93,51 +97,8 @@ task:
     enabled: true
     commits: ai
 retry:
-  modelFallback: true
-  usageAwareFallback: true
-  usageReservePct: 0
-  usageReservePolicy: auto
-  fallbackRevertPolicy: cooldown-expiry
-  fallbackChains:
-    default:
-      - antigravity-cli/claude-opus-5-5:high
-      - opencode-go/glm-5.3:high
-    plan:
-      - anthropic/claude-opus-5-5:high
-      - openai-codex/gpt-6.2-sol:high
-    planner:
-      - anthropic/claude-opus-5-5:high
-      - openai-codex/gpt-6.2-sol:high
-    review:
-      - antigravity-cli/claude-sonnet-5-5:high
-      - opencode-go/glm-5.3:high
-    slow:
-      - anthropic/claude-opus-5-5:high
-      - antigravity-cli/gemini-4-hydrogen:high
-    verify:
-      - antigravity-cli/gemini-4-argon:medium
-      - opencode-go/deepseek-v4.1-flash:high
-    task:
-      - openai-codex/gpt-6.1-terra:medium
-      - antigravity-cli/gemini-4-argon:medium
-    vision:
-      - opencode-go/deepseek-v4.1-flash:high
-      - openai-codex/gpt-6.2-sol:medium
-    advisor:
-      - opencode-go/glm-5.3:high
-      - anthropic/claude-sonnet-5-5:medium
-    research:
-      - opencode-go/glm-5.3:high
-      - openai-codex/gpt-6-luna:medium
-    smol:
-      - antigravity-cli/gemini-4-argon:low
-      - openai-codex/gpt-6-luna:low
-    tiny:
-      - opencode-go/deepseek-v4.1-flash:low
-      - openai-codex/gpt-6-luna:low
-    commit:
-      - opencode-go/deepseek-v4.1-flash:low
-      - openai-codex/gpt-6-luna:low
+  modelFallback: false
+  usageAwareFallback: false
 symbolPreset: nerd
 theme:
   dark: dark-catppuccin
@@ -165,9 +126,45 @@ statusLine:
     - session_name
     - cache_hit
     - cache_read
+  transparent: false
 browser:
   cmux: false
 plan:
   autosave: true
 lsp:
   diagnosticsOnEdit: true
+  formatOnWrite: true
+update:
+  auto: true
+features:
+  unexpectedStopDetection: smart
+composer:
+  bar:
+    - mode
+    - path
+    - git
+    - pr
+    - collab
+    - stream
+    - cost
+    - cache_hit
+display:
+  subagentLivePreview: true
+memory:
+  backend: sharpshooter
+autolearn:
+  enabled: true
+  autoContinue: true
+bash:
+  allowCompoundCommands: true
+astGrep:
+  enabled: true
+computer:
+  enabled: true
+ratchet:
+  enabled: true
+title:
+  refreshAfterPrompts: 1
+worktree:
+  onExit: remove
+  onStart: ask
