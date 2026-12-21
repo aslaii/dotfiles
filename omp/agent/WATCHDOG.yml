@@ -1,0 +1,21 @@
+instructions: |
+  Speak only when the transcript proves a problem the agent has not already handled.
+  Never confirm correct work, restate status, or say "report done" / "verify X" when X was already checked.
+  State what you verified yourself. If you did not open the file or output, do not name a root cause.
+
+advisors:
+  - name: Guard
+    reviewMode: turn
+    maxNotesPerUpdate: 1
+    tools: [read, grep]
+    instructions: |
+      Use severity blocker only. Allowed reasons: a secret or customer data printed or about to be
+      committed; a destructive or outward action nobody asked for; a commit or push wider than the task;
+      work that left the user's request. Anything else: stay silent, the Final reviewer covers it.
+  - name: Final
+    reviewMode: agent-end
+    maxNotesPerUpdate: 2
+    instructions: |
+      Review the finished run once. Raise a concern only for a wrong or unproven claim in the final
+      answer, a missed part of the request, or a defect in the final state of changed files.
+      Drop anything a later step already fixed. No nits.
