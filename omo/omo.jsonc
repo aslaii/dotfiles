@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/code-yeongyu/oh-my-openagent/dev/assets/omo.schema.json",
-  "model_profile": "anthropic-subscription/claude-sonnet-5:medium",
+  "model_profile": "geeky-normal",
   "git_master": {
     "commit_footer": false,
     "include_co_authored_by": false
@@ -9,92 +9,100 @@
     "architect": {
       "models": [
         { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
-        { "model": "chatgpt-subscription/gpt-6-sol", "reasoning": "high" }
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "high" },
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "ultrabrain": {
       "models": [
-        { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
         { "model": "chatgpt-subscription/gpt-6-astra", "reasoning": "high" },
-        { "model": "chatgpt-subscription/gpt-6-sol", "reasoning": "max" }
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "deep-high": {
       "models": [
-        { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
-        { "model": "chatgpt-subscription/gpt-6-sol", "reasoning": "high" },
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "high" },
         { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "deep-low": {
       "models": [
-        { "model": "chatgpt-subscription/gpt-6-sol", "reasoning": "medium" },
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "medium" },
         { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "unspecified-high": {
       "models": [
-        { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "medium" },
-        { "model": "opencode-go/glm-5.3-flash", "reasoning": "off" },
-        { "model": "chatgpt-subscription/gpt-6-sol", "reasoning": "high" }
+        { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "high" },
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "visual-engineering": {
       "models": [
         { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
-        { "model": "opencode-go/glm-5.3-flash", "reasoning": "off" }
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "high" },
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "artistry": {
       "models": [
-        { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "medium" },
-        { "model": "opencode-go/glm-5.3-flash", "reasoning": "off" }
+        { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "high" },
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "writing": {
       "models": [
-        { "model": "anthropic-subscription/claude-sonnet-5", "reasoning": "medium" },
-        { "model": "opencode-go/glm-5.3-flash", "reasoning": "off" }
+        { "model": "anthropic-subscription/claude-sonnet-5-5", "reasoning": "medium" },
+        { "model": "chatgpt-subscription/gpt-6-luna-fast", "reasoning": "medium" },
+        { "model": "opencode-go/glm-5.3-flash", "reasoning": "low" }
       ]
     },
     "quick": {
       "models": [
-        { "model": "chatgpt-subscription/gpt-6-luna", "reasoning": "low" },
-        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "low" },
-        { "model": "opencode-go/muse-spark-1.3-contributor", "reasoning": "xhigh" }
+        { "model": "chatgpt-subscription/gpt-6-luna-fast", "reasoning": "low" },
+        { "model": "opencode-go/glm-5.3-flash", "reasoning": "low" }
       ]
     },
     "unspecified-low": {
       "models": [
-        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "medium" },
-        { "model": "opencode-go/muse-spark-1.3-contributor", "reasoning": "xhigh" },
-        { "model": "chatgpt-subscription/gpt-6-luna", "reasoning": "low" }
+        { "model": "anthropic-subscription/claude-sonnet-5-5", "reasoning": "medium" },
+        { "model": "chatgpt-subscription/gpt-6-luna-fast", "reasoning": "medium" },
+        { "model": "opencode-go/glm-5.3-flash", "reasoning": "low" }
       ]
     }
   },
   "agents": {
+    "omo-native-qa-executor": {
+      "models": [
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "medium" },
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
+      ]
+    },
     "explore": {
       "models": [
-        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "low" },
-        { "model": "chatgpt-subscription/gpt-6-luna", "reasoning": "low" }
+        { "model": "chatgpt-subscription/gpt-6-luna-fast", "reasoning": "low" },
+        { "model": "opencode-go/glm-5.3-flash", "reasoning": "low" }
       ]
     },
     "librarian": {
       "models": [
-        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "low" },
-        { "model": "opencode-go/glm-5.3-flash", "reasoning": "off" }
+        { "model": "chatgpt-subscription/gpt-6-luna-fast", "reasoning": "low" },
+        { "model": "opencode-go/glm-5.3-flash", "reasoning": "low" }
       ]
     },
     "plan-consultant": {
       "models": [
         { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
-        { "model": "chatgpt-subscription/gpt-6-sol", "reasoning": "high" }
+        { "model": "chatgpt-subscription/gpt-6.1-sol", "reasoning": "high" },
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     },
     "plan-reviewer": {
       "models": [
-        { "model": "anthropic-subscription/claude-opus-5-5", "reasoning": "high" },
-        { "model": "chatgpt-subscription/gpt-6-sol", "reasoning": "high" }
+        { "model": "chatgpt-subscription/gpt-6-astra", "reasoning": "high" },
+        { "model": "opencode-go/deepseek-v4.1-flash", "reasoning": "high" }
       ]
     }
   },

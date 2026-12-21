@@ -1,13 +1,14 @@
 # Command Code provider setup
 
-Command Code (Command Code GOAT) serves DeepSeek V4.1 Flash over an OpenAI-compatible
-endpoint. OMO Native and OMP load it as a custom provider. The API key stays in the
-macOS Keychain, so no key is written into a config file.
+OMO Native uses the official `@commandcode/pi-commandcode-provider` plugin.
+OMP uses a separate custom provider because it cannot load pi extensions.
+The OMP API key stays in the macOS Keychain.
 
-Model ID in both clients:
+Model IDs differ between clients:
 
 ```text
-commandcode/deepseek/deepseek-v4.1-flash
+OMO: command-code/deepseek/deepseek-v4.1-flash
+OMP: commandcode/deepseek/deepseek-v4.1-flash
 ```
 
 ## 1. Store the API key
@@ -27,64 +28,20 @@ OMP reads the key at request time with this command:
 security find-generic-password -w -s commandcode-api-key
 ```
 
-OMO Native authenticates through OMO's own credential store instead (`/login` or
-`omo auth`, kept in `~/.omo/agent/auth.json`); the pinned provider package reads it
-from there, so the Keychain entry is only needed for OMP.
+OMO Native authenticates with `/login command-code` and stores the API key in
+`~/.omo/agent/auth.json`. A Command Code CLI login is not shared with OMO.
+The plugin also accepts `CMD_API_KEY` or `COMMAND_CODE_API_KEY` from the
+environment. API access requires a GOAT-or-higher plan; the Go plan only
+authorizes the Command Code CLI. The Keychain entry above is only for OMP.
 
 Linux has no `security` command. Replace the read command in the OMP provider block with
 the local secret tool, or start the client with the key in the environment.
 
-## 2. Add the DeepSeek V4.1 thinking override to OMO Native
+## 2. Install the official provider in OMO Native
 
-OMO Native gets the provider itself from the pinned `npm:pi-commandcode-provider`
-package listed in `agent/settings.json`. That package derives model metadata from
-its own generated catalog, which still marks `deepseek/deepseek-v4.1-flash` as
-non-reasoning, so OMO would register no thinking levels for it: `:low`/`:high`/
-`:max` selectors fail fallback-chain validation and any selected level is clamped
-back to `off`.
-
-The tracked override in `omo/agent/models.json`, restored to
-`~/.omo/agent/models.json`, patches that registration. It is the topmost
-user-config layer and applies after the package registers its models:
-
-```json
-{
-  "providers": {
-    "commandcode": {
-      "modelOverrides": {
-        "deepseek/deepseek-v4.1-flash": {
-          "reasoning": true,
-          "thinkingLevelMapMode": "replace",
-          "thinkingLevelMap": {
-            "off": null,
-            "minimal": null,
-            "low": "low",
-            "medium": null,
-            "high": "high",
-            "xhigh": null,
-            "max": "max"
-          },
-          "compat": {
-            "supportsReasoningEffort": true,
-            "thinkingFormat": "deepseek"
-          }
-        }
-      }
-    }
-  }
-}
-```
-
-That yields the supported levels `low`, `high`, `max`; `thinkingFormat` `deepseek`
-sends `thinking: {"type": "enabled"}` plus the mapped `reasoning_effort`, and OMO's
-fallback validation accepts those selectors.
-
-**This override is temporary.** Delete the `modelOverrides` entry (and the file if it
-holds nothing else) once `pi-commandcode-provider` ships a generated catalog that
-lists `deepseek/deepseek-v4.1-flash` in its reasoning models and effort map — the
-condition is a provider sync to Command Code CLI `>= 1.53.0`. Restore backs up and
-replaces any hand-kept `~/.omo/agent/models.json`, so keep provider tuning in the
-tracked file.
+The tracked `agent/settings.json` includes `npm:@commandcode/pi-commandcode-provider`.
+Restore installs it and the plugin discovers models and API routes live.
+No hand-maintained DeepSeek override is required. Restart OMO after installation.
 
 ## 3. Add the provider to OMP
 
@@ -126,30 +83,27 @@ is used with its discovered defaults.
 OMP accepts only `openai` for `thinkingFormat` and rejects `deepseek`. Start OMP
 once and it creates `models.yml` when the file is absent.
 
-ZDR (zero data retention) is opt-in on Command Code, not required: a
-request that omits the ZDR header still returns 200 with a valid
-completion, and most models route through ZDR-capable upstreams by
-default anyway. Forcing that header restricts routing to ZDR-capable
-upstreams and caps the model's usable allowance at the plan's default
-tier (for example $20 on GOAT, instead of the $40-$60 boosted allowance a
-model normally gets), so the tracked config omits it.
+ZDR is allowed but not enforced. The official plugin sends `x-cmd-zdr: 1`
+only when `CMD_ZDR=1`; leaving it unset lets the gateway select any
+upstream, including ZDR routes, at its available price. OMP likewise
+does not force the ZDR header.
 
 ## 4. Verify
 
 ```bash
-omo --list-models commandcode
+omo --list-models command-code
 omp models find commandcode
 ```
 
-Both print one row:
+Both should list the model under their respective provider IDs:
 
 ```text
-provider     model                         context  max-out  thinking  images
-commandcode  deepseek/deepseek-v4.1-flash  1M       384K     yes       yes
+command-code  deepseek/deepseek-v4.1-flash
+commandcode   deepseek/deepseek-v4.1-flash
 ```
 
-A missing Keychain entry gives an empty list or an auth error. Re-run step 1 and
-check that the service name is exactly `commandcode-api-key`.
+If OMO requests fail with 403, use `/login command-code` with a GOAT-or-higher
+plan API key from Studio. A missing OMP Keychain entry needs step 1.
 
 ## 5. Route models through it
 
@@ -157,21 +111,15 @@ Registration alone adds no routing. The fallback order lives in three places:
 
 | Client | File | Keys |
 | --- | --- | --- |
-| OMO Native | `~/.omo/omo.jsonc` | `categories`, `agents`, and the profiles `fast`, `gpt`, `gpt-5.6`, `claude`, `mixed` |
+| OMO Native | `~/.omo/omo.jsonc` | `categories`, `agents`, and the `opus-main` profile |
 | OMO session | `~/.omo/agent/settings.json` | `favoriteModels`, `enabledModels`, `recommendedModels`, `retry.fallbackChains` |
 | OMP | `~/.omp/agent/config.yml` | `modelRoles`, `retry.fallbackChains` |
 | OMP budget overlay | `omp/budget.yml` (tracked; `--config` overlay for `omp-budget`) | `modelRoles`, `retry.fallbackChains` |
 
 `~/.omo/agent/models-store.json` is a provider catalog cache. Do not edit it.
 
-OMO loads `commandcode/deepseek/deepseek-v4.1-flash` through the pinned
-`pi-commandcode-provider` package, whose generated catalog still marks that model
-non-reasoning. The tracked `agent/models.json` override (step 2) restores
-`reasoning`, the `low`/`high`/`max` effort map, and the `deepseek` thinking
-format, so every OMO DeepSeek V4.1 chain entry carries `high` and OMO's
-fallback-chain validation accepts it. Drop that override once the provider syncs
-to Command Code CLI `>= 1.53.0`. OMP declares its own efforts in
-`omp/agent/models.yml`, so the OMP `:max` lanes above remain valid.
+OMO uses `command-code/...` through the official plugin; OMP still uses
+`commandcode/...` through its custom OpenAI-compatible provider.
 
 The default order used in `~/.omp/agent/config.yml`:
 
@@ -191,6 +139,5 @@ model.
 
 The tracked copies of the routing files are `omo/omo.jsonc`, `omo/agent/settings.json`,
 `omp/agent/config.yml`, and `omp/agent/models.yml`. They restore on a new machine. The
-OMO provider block above (step 2) is a runtime file and is not tracked; copy it by hand
-or repeat step 2. The OMP provider block (step 3) is tracked in `omp/agent/models.yml`
+OMO package is tracked in `omo/agent/settings.json`. The OMP provider block (step 3) is tracked in `omp/agent/models.yml`
 and restores with the other OMP files.

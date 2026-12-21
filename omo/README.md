@@ -81,22 +81,22 @@ bun ~/dotfiles/omo/restore.mjs --home "/tmp/omo test home" --skip-packages
 | Ponytail package skills | Six skills loaded from `@dietrichgebert/ponytail@4.9.0`, with package-local Caveman exclusions |
 | Caveman package skill | Only `caveman`, loaded from `git:github.com/JuliusBrussee/caveman@v2.6.0` |
 | `agent/extensions/comment-checker.js` | `~/.omo/agent/extensions/comment-checker.js`: owned checker integration |
-| `agent/extensions/mode-status.js` | `~/.omo/agent/extensions/mode-status.js`: Caveman, Ponytail, and cumulative token TUI status |
+| `agent/extensions/mode-status.js` | `~/.omo/agent/extensions/mode-status.js`: Caveman and cumulative token status, plus mode injection for direct subagents |
 | `rules/` | Restored to `~/.omo/rules`: OMO-owned workflow rules, including persistent response modes |
 | `restore.json` | OMO version, resource destinations, and `tps`, `prompt-url-widget`, `files`, `diff` extension selection |
 
 | Role | Model | Reasoning |
 |---|---|---|
-| Main session, including native planning | Claude Sonnet 5 | `medium` |
-| Quick | OpenCode Go DeepSeek V4.1 Flash | `low` |
-| Explore, Librarian, Deep-low, Unspecified-low | OpenCode Go DeepSeek V4.1 Flash | `low`, `medium`, or `high` |
+| Main session, including native planning | Claude Opus 5.5 | `medium` |
+| Quick | Claude Sonnet 5.5 | `low` |
+| Explore, Librarian, Deep-low, Unspecified-low | Claude Sonnet 5.5 | `low` or `medium` |
 | Architect, Visual-engineering, Unspecified-high, Plan-consultant | Claude Opus 5.5 | `medium` or `high` |
 | Deep-high, Ultrabrain, Plan-reviewer, Artistry | Claude Opus 5.5 | `medium` or `high` |
-| Writing | Claude Sonnet 5 | `medium` |
+| Writing | Claude Sonnet 5.5 | `medium` |
 
 The only Go routes are DeepSeek V4.1 Flash, GLM-5.3 Flash, and
-Muse Spark 1.3 Contributor. Routine delegated work starts on Go DeepSeek;
-high-impact work starts on Claude and can fall back to GPT. No automatic
+Muse Spark 1.3 Contributor. Delegated work starts on Claude and can fall back
+to OpenCode Go or GPT. No automatic
 route uses a GPT Fast tier.
 GLM is limited to selected routes with reasoning control off.
 
@@ -104,10 +104,8 @@ The optional `opus-main` overlay sets the main model to Claude Opus 5.5
 at `medium`; launch with `OMO_PROFILE=opus-main` when Sonnet is not enough.
 It does not change the delegated routes.
 
-The main-session retry chain switches from Sonnet 5 to Opus 5.5 at `medium`
-on an eligible failure. Opus has no automatic fallback: exhausting Claude
-cannot automatically switch the main session to GPT or Go. GPT
-remains a fallback for selected delegated routes. Native retry reacts to
+The main-session retry chain starts on Opus 5.5 and can switch to OpenCode Go
+or GPT on an eligible failure. Native retry reacts to
 failures; it does not reserve subscription usage in advance. Restore removes
 previous managed fallback chains while retaining unrelated user-defined chains.
 
@@ -148,8 +146,10 @@ included.
 - The bundled `unslop` skill says to apply it to all writing. This is an agent
   instruction, not a shell hook. Other skills load when their tasks match.
 
-The session modes rule keeps Ponytail at `full`. `/caveman`, `/ponytail`, and the
-TUI status extension manage per-session levels; `normal mode` disables both.
+The session modes rule keeps Ponytail at `full`. The Ponytail package owns
+`/ponytail` and its status; the owned extension manages `/caveman`, injects its
+installed skill body into session prompts, and injects both bodies into direct
+subagents. `normal mode` disables both.
 Every new session starts with Caveman `lite` and Ponytail `full`. Caveman boundaries preserve normal prose in code, comments,
 documentation, commits, and other persisted or third-party text. Restore does
 not install SimpleEnglish, ASD-STE100, Cavecrew, a Caveman proxy, MCP shrink,
