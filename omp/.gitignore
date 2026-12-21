@@ -5,6 +5,7 @@
 !agent/
 !agent/config.yml
 !agent/mcp.json
+!agent/WATCHDOG.yml
 !agent/agents/
 !agent/agents/*.md
 !agent/skills/

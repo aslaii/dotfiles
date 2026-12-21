@@ -8,47 +8,18 @@ skills:
   customDirectories:
     - ~/joyride/dr-lab/skills
     - ~/.agents/skills
-  includeSkills:
-    - bitbucket-pr-link
-    - codemagic
-    - dr-fix
-    - driver-pulse
-    - driver-run
-    - driver-run-retro
-    - jericho-mode
-    - jira-link
-    - joyride-cross-repo-pr-handoff
-    - joyride-deployment-gate
-    - joyride-incident-triage
-    - joyride-launchdarkly
-    - joyride-staging-admin
-    - maestro
-    - no-comments
-    - principle-minimize-reader-load
-    - principle-subtract-before-you-add
-    - replicate
-    - run-joyride-app
-    - slack
-    - unslop
-    - unslop-writing
-    - verify-fix
-    - caveman
-    - agent-browser
-    - agent-device
-    - android-emulator
-    - local-staging-apk
-    - cloudfunctions-deploy
-    - cloudfunctions-fix
-    - investigate
-    - pr-review
-    - slack-via-claude-code
-    - slack-api
-    - explain
-    - hermes-watch-omp
-    - ticket-run-omp
-    - dr-batch-omp
-    - verify-accepted-trip-race
-    - verify-backend
+  ignoredSkills:
+    - dr-batch
+    - hermes-watch
+    - ticket-run
+    - herdr*
+    - orca-*
+    - orchestration
+    - paseo*
+    - impeccable
+    - omp-prompt
+    - xcodebuildmcp-cli
+    - "*/caveman"
 modelRoles:
   default: anthropic/claude-opus-5-6:medium
   plan: anthropic/claude-fable-5-2:high
