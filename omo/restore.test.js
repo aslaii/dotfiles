@@ -111,6 +111,7 @@ async function writePortableConfig(snapshot) {
   await write(join(snapshot, "agent/settings.json"), JSON.stringify({
     defaultModel: "gpt-5.6-sol",
     packages: [
+      "npm:@commandcode/pi-commandcode-provider",
       "npm:@dietrichgebert/ponytail@4.9.0",
       "git:github.com/code-yeongyu/pi-comment-checker@0a38dd8ff362be1b6020f2baba7b5723cbc5ea76",
     ],
@@ -133,6 +134,7 @@ async function writeDestinationConfig(home) {
   await write(join(home, ".omo/agent/settings.json"), JSON.stringify({
     destinationPreference: true,
     packages: [
+      "npm:pi-commandcode-provider",
       "npm:@dietrichgebert/ponytail",
       "git:github.com/code-yeongyu/pi-comment-checker",
       { source: "npm:destination-package@1.0.0", skills: [] },
@@ -191,6 +193,7 @@ test("restore merges portable configuration, safely installs resources, and is i
   expect(settings.destinationPreference).toBe(true)
   expect(settings.defaultModel).toBe("gpt-5.6-sol")
   expect(settings.packages).toEqual([
+    "npm:@commandcode/pi-commandcode-provider",
     "npm:@dietrichgebert/ponytail@4.9.0",
     "git:github.com/code-yeongyu/pi-comment-checker@0a38dd8ff362be1b6020f2baba7b5723cbc5ea76",
     { source: "npm:destination-package@1.0.0", skills: [] },

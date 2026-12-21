@@ -45,6 +45,7 @@ function mergePackages(destination, source) {
   const seen = new Set()
   const result = []
   for (const entry of [...source, ...destination]) {
+    if (packageSource(entry) === "npm:pi-commandcode-provider") continue
     const key = packageIdentity(entry)
     if (seen.has(key)) continue
     seen.add(key)

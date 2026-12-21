@@ -11,8 +11,7 @@ test("native RPC startup applies the approved profile but preserves an explicit 
   const binary = await realpath(process.env.OMO_BIN || Bun.which("omo"));
   const portable = Bun.JSONC.parse(await readFile(new URL("./omo.jsonc", import.meta.url), "utf8"));
   for (const [profile, args, provider, model, thinking] of [
-    [undefined, [], "anthropic-subscription", "claude-sonnet-5", "medium"],
-    ["opus-main", [], "anthropic-subscription", "claude-opus-5-5", "medium"],
+    [undefined, [], "chatgpt-subscription", "gpt-6.1-sol-fast", "medium"],
     [undefined, ["--model", "chatgpt-subscription/gpt-6-luna:low"], "chatgpt-subscription", "gpt-6-luna", "low"],
   ]) {
     const home = await mkdtemp(join(tmpdir(), "omo native config "));

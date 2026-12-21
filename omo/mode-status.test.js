@@ -32,11 +32,11 @@ function fixture({ totals = {}, entries = [] } = {}) {
       }),
     },
   };
-  modeStatus(api);
+  modeStatus(api, { readSkill: (path) => path.includes("/ponytail/") ? "PONYTAIL SKILL" : "CAVEMAN SKILL" });
   return { handlers, commands, statuses, notices, appended, ctx };
 }
 
-test("session start shows default modes and cumulative tokens", async () => {
+test("session start shows Caveman mode and cumulative tokens", async () => {
   const f = fixture({
     totals: { input: 40_000, output: 4_000, cacheRead: 70_000, cacheWrite: 0 },
   });
@@ -45,33 +45,32 @@ test("session start shows default modes and cumulative tokens", async () => {
 
   expect([...f.statuses.values()]).toEqual([
     "Caveman: LITE",
-    "Ponytail: FULL",
     "Total tokens: 114K",
   ]);
 });
 
-test("commands update modes, persist state, and change the next prompt", async () => {
+test("Caveman command persists its level without claiming Ponytail", async () => {
   const f = fixture();
   await f.handlers.get("session_start")({ reason: "startup" }, f.ctx);
 
   await f.commands.get("caveman").handler("ultra", f.ctx);
-  await f.commands.get("ponytail").handler("off", f.ctx);
   const result = await f.handlers.get("before_agent_start")({
     prompt: "continue",
     systemPrompt: "base",
   }, f.ctx);
 
+  expect([...f.commands.keys()]).toEqual(["caveman"]);
   expect(f.statuses.get("10-caveman")).toBe("Caveman: ULTRA");
-  expect(f.statuses.get("20-ponytail")).toBe("Ponytail: OFF");
   expect(f.appended.at(-1)).toEqual({
     customType: "omo.mode-status",
-    data: { caveman: "ultra", ponytail: "off" },
+    data: { caveman: "ultra" },
   });
-  expect(result.systemPrompt).toContain("Caveman: ultra");
-  expect(result.systemPrompt).toContain("Ponytail: off");
+  expect(result.systemPrompt).toContain("<omo-session-modes>");
+  expect(result.systemPrompt).toContain("CAVEMAN SKILL");
+  expect(result.systemPrompt).not.toContain("Ponytail:");
 });
 
-test("resumed sessions restore the latest saved modes", async () => {
+test("resumed sessions restore Caveman from older entries", async () => {
   const f = fixture({
     entries: [
       { type: "custom", customType: "omo.mode-status", data: { caveman: "full", ponytail: "lite" } },
@@ -81,7 +80,46 @@ test("resumed sessions restore the latest saved modes", async () => {
   await f.handlers.get("session_start")({ reason: "resume" }, f.ctx);
 
   expect(f.statuses.get("10-caveman")).toBe("Caveman: FULL");
-  expect(f.statuses.get("20-ponytail")).toBe("Ponytail: LITE");
+});
+
+test("direct task receives both skills and default modes", async () => {
+  const f = fixture();
+  const event = { toolName: "task", input: { subagent_type: "explore", prompt: "Find files" } };
+
+  await f.handlers.get("tool_call")(event);
+
+  expect(event.input.prompt).toStartWith("PONYTAIL SKILL\n\nCAVEMAN SKILL");
+  expect(event.input.prompt).toContain("<omo-session-modes>");
+  expect(event.input.prompt).toEndWith("Find files");
+});
+
+test("mixed task batch leaves category prompts alone", async () => {
+  const f = fixture();
+  const event = {
+    toolName: "task",
+    input: { tasks: [
+      { category: "deep-low", prompt: "Category task" },
+      { subagent_type: "explore", prompt: "Direct task" },
+    ] },
+  };
+
+  await f.handlers.get("tool_call")(event);
+
+  expect(event.input.tasks[0].prompt).toBe("Category task");
+  expect(event.input.tasks[1].prompt).toContain("PONYTAIL SKILL\n\nCAVEMAN SKILL");
+});
+
+test("direct workpool worker receives both skills", async () => {
+  const f = fixture();
+  const event = {
+    toolName: "workpool",
+    input: { op: "create", agent: { subagent_type: "explore", prompt: "Process item" } },
+  };
+
+  await f.handlers.get("tool_call")(event);
+
+  expect(event.input.agent.prompt).toContain("PONYTAIL SKILL\n\nCAVEMAN SKILL");
+  expect(event.input.agent.prompt).toEndWith("Process item");
 });
 
 test("natural stop phrases update only the requested mode", async () => {
@@ -95,7 +133,8 @@ test("natural stop phrases update only the requested mode", async () => {
 
   expect(result).toEqual({ action: "continue" });
   expect(f.statuses.get("10-caveman")).toBe("Caveman: OFF");
-  expect(f.statuses.get("20-ponytail")).toBe("Ponytail: FULL");
+  const next = await f.handlers.get("before_agent_start")({ systemPrompt: "base" }, f.ctx);
+  expect(next.systemPrompt).not.toContain("CAVEMAN SKILL");
 });
 
 test("settled turn refreshes cumulative token status after usage is committed", async () => {
