@@ -21,12 +21,13 @@ config contains no credentials.
 | `default` | `anthropic/claude-opus-5-6:medium` | Claude Max |
 | `slow` (`terra`) | `anthropic/claude-opus-5-6:high` | Claude Max |
 | `plan`, `planner` | `anthropic/claude-fable-5-2:high` | Claude Fable weekly limit (separate) |
-| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-sonnet-5-6:high` | Claude Max |
+| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-opus-5-6:low` | Claude Max |
 | `verify` (`verifier`) | `anthropic/claude-sonnet-5-6:medium` | Claude Max |
 | `task`, `smol` (`scout`) | `opencode-go/deepseek-v4.1-flash` (`high`, `low`) | OpenCode Go |
 | `vision`, `advisor`, `research` (`researcher`) | `stencil/meta/muse-glimmer-1.5:medium` | Stencil, free |
 | `tiny` (`sonic`), `commit`, `memory` | `stencil/meta/muse-glimmer-1.5:low` | Stencil, free |
 
+- Sonnet 5.6 never runs above `medium`; `rules/model-choice.md` says why.
 - Model fallback is off (`retry.modelFallback: false`).
 - `task.agentModelOverrides` is the single place agents get their model; agent
   files carry no `model:` line, and a per-call `model` for such an agent is refused.
@@ -103,7 +104,7 @@ every system prompt; the others are listed by description and read on demand.
 Claude Code reads the same files through symlinks in `~/.claude/rules/`:
 
 ```bash
-for rule in writing finish-work investigation visual-work; do
+for rule in writing finish-work investigation visual-work model-choice; do
   ln -sfn ~/dotfiles/omp/agent/rules/$rule.md ~/.claude/rules/$rule.md
 done
 ```

@@ -9,6 +9,7 @@ skills:
     - ~/joyride/dr-lab/skills
     - ~/.agents/skills
   ignoredSkills:
+    - explain
     - dr-batch
     - hermes-watch
     - ticket-run
@@ -27,7 +28,7 @@ modelRoles:
   planner: anthropic/claude-fable-5-2:high
   slow: anthropic/claude-opus-5-6:high
   task: opencode-go/deepseek-v4.1-flash:high
-  review: anthropic/claude-sonnet-5-6:high
+  review: anthropic/claude-opus-5-6:low
   verify: anthropic/claude-sonnet-5-6:medium
   vision: stencil/meta/muse-glimmer-1.5:medium
   advisor: stencil/meta/muse-glimmer-1.5:medium
