@@ -14,36 +14,29 @@ config contains no credentials.
 
 ## Model routing
 
-`agent/config.yml` spreads roles across four subscriptions so no single quota
-carries everything:
+`agent/config.yml` (`modelRoles`) is the source of truth. As of 2026-12-22:
 
 | Role | Model | Pool |
 | --- | --- | --- |
-| `default` | `anthropic/claude-opus-5-5:medium` | Claude Max |
+| `default` | `anthropic/claude-opus-5-6:medium` | Claude Max |
+| `slow` (`terra`) | `anthropic/claude-opus-5-6:high` | Claude Max |
 | `plan`, `planner` | `anthropic/claude-fable-5-2:high` | Claude Fable weekly limit (separate) |
-| `slow` (`terra`) | `openai-codex/gpt-6.2-sol:high` | Codex |
-| `task` | `opencode-go/glm-5.3:high` | OpenCode Go |
-| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-sonnet-5-5:high` | Claude Max |
-| `verify` (`verifier`) | `openai-codex/gpt-6.1-terra:medium` | Codex |
-| `vision`, `advisor`, `research` (`researcher`) | `antigravity-cli/gemini-4-hydrogen:medium` | Antigravity |
-| `smol` (`scout`) | `opencode-go/deepseek-v4.1-flash:low` | OpenCode Go |
-| `tiny` (`sonic`), `commit`, `memory` | `opencode-go/glm-5.3-flash:low` | OpenCode Go |
+| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-sonnet-5-6:high` | Claude Max |
+| `verify` (`verifier`) | `anthropic/claude-sonnet-5-6:medium` | Claude Max |
+| `task`, `smol` (`scout`) | `opencode-go/deepseek-v4.1-flash` (`high`, `low`) | OpenCode Go |
+| `vision`, `advisor`, `research` (`researcher`) | `stencil/meta/muse-glimmer-1.5:medium` | Stencil, free |
+| `tiny` (`sonic`), `commit`, `memory` | `stencil/meta/muse-glimmer-1.5:low` | Stencil, free |
 
-- Every role has a cross-provider `retry.fallbackChains` entry, keyed by role
-  only: `provider/*` keys would outrank role chains.
+- Model fallback is off (`retry.modelFallback: false`).
 - `task.agentModelOverrides` is the single place agents get their model; agent
-  files carry no `model:` line.
+  files carry no `model:` line, and a per-call `model` for such an agent is refused.
 - `task.prewalk` is off, so subagents never hand edits to the `smol` model.
 - OpenCode Go models accept only `low`, `high`, and `max` thinking.
-- Gemini 4 Neon works in `agy` 1.5.12 but is missing from OMP 19.0.0's built-in
-  `antigravity-cli` roster, and `gemini-4-carbon` is listed but rejected. Switch
-  `vision`, `advisor`, and `research` to `antigravity-cli/gemini-4-neon:high`
-  once `omp models antigravity-cli` lists it.
+- Effort levels do not mean the same on Opus 5.6 as on 5.5. `medium` is the
+  default; raise it only where a run at `medium` fell short.
 
-JR differences: `maxConcurrency: 16`, JR skill directories
-(`~/joyride/dr-lab/skills`, `~/.agents/skills`) and `includeSkills`. JR still needs
-an Antigravity login and an OMP update to 19.x (for `gpt-6.2-sol`); until then
-those roles use their fallbacks.
+JR differences: `maxConcurrency: 16` and JR skill directories
+(`~/joyride/dr-lab/skills`, `~/.agents/skills`).
 
 ## Isolation
 
@@ -103,13 +96,23 @@ the check. The binary is the same artifact OMO already installs through
 package tree, which is not on the plugin's search path, hence the separate copy
 in `~/.local/bin`.
 
-## Persistent response modes
+## Rules and writing style
 
-`agent/skills/caveman/SKILL.md` vendors only the upstream core `caveman` skill
-from release `v2.6.0` (commit
-`b82c0ad42c2bedc1f2cd78e414dadfaffbaaeec3`). No separate SimpleEnglish,
-ASD-STE100, Cavecrew, Caveman proxy, MCP shrink, statusline, `caveman-*` skill,
-or hook is installed.
+`agent/rules/*.md` holds the global rules. Rules with `alwaysApply: true` are in
+every system prompt; the others are listed by description and read on demand.
+Claude Code reads the same files through symlinks in `~/.claude/rules/`:
+
+```bash
+for rule in writing finish-work investigation visual-work; do
+  ln -sfn ~/dotfiles/omp/agent/rules/$rule.md ~/.claude/rules/$rule.md
+done
+```
+
+No compressed writing mode is installed. Caveman and Simplified Technical English
+were removed on 2026-12-22, because rules that drop grammar make Opus 5.6 harder
+to read. `personality: pragmatic` replaces OMP's default voice, which asks for
+sentence fragments. `skills.ignoredSkills` blocks the `caveman` copy in
+`~/.agents/skills`.
 
 Restart OMP after restoring.
 
