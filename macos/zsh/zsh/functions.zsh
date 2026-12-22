@@ -32,15 +32,11 @@ function nvimGoToLine {
 }
 
 function set_shell_theme() {
-  local defaults_result omp_flavor omp_theme_filename
+  local defaults_result
   defaults_result="$(defaults read -g AppleInterfaceStyle 2>/dev/null || true)"
   if [[ "$defaults_result" == "Dark" ]]; then
-    omp_flavor="mocha"
-    omp_theme_filename="catppuccin_mocha.omp.json"
     export BAT_THEME="Catppuccin-Mocha"
   else
-    omp_flavor="latte"
-    omp_theme_filename="catppuccin_latte.omp.json"
     export BAT_THEME="Catppuccin-Latte"
   fi
 
@@ -48,12 +44,8 @@ function set_shell_theme() {
     return
   fi
 
-  local omp_config_path
-  if $IS_MAC && command -v brew >/dev/null 2>&1; then
-    omp_config_path="$(brew --prefix oh-my-posh)/themes/${omp_theme_filename}"
-  else
-    omp_config_path="$HOME/.cache/oh-my-posh/themes/${omp_theme_filename}"
-  fi
+  # Picks its Latte or Mocha palette from BAT_THEME.
+  local omp_config_path="$HOME/.zsh/catppuccin.omp.json"
 
   if [ -f "$omp_config_path" ]; then
     local omp_script
