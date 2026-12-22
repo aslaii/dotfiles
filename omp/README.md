@@ -23,7 +23,7 @@ carries everything:
 | `plan`, `planner` | `anthropic/claude-fable-5-2:high` | Claude Fable weekly limit (separate) |
 | `slow` (`terra`) | `openai-codex/gpt-6.2-sol:high` | Codex |
 | `task` | `opencode-go/glm-5.3:high` | OpenCode Go |
-| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-sonnet-5-6:high` | Claude Max |
+| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-opus-5-6:low` | Claude Max |
 | `verify` (`verifier`) | `openai-codex/gpt-6.1-terra:medium` | Codex |
 | `vision`, `advisor`, `research` (`researcher`) | `antigravity-cli/gemini-4-hydrogen:medium` | Antigravity |
 | `smol` (`scout`) | `opencode-go/deepseek-v4.1-flash:low` | OpenCode Go |
@@ -102,7 +102,7 @@ in `~/.local/bin`.
 
 `agent/rules/*.md` holds the global rules. Rules with `alwaysApply: true` are in
 every system prompt; the others are listed by description and read on demand.
-`writing`, `finish-work` and `visual-work` are also linked into `~/.claude/rules/`.
+`writing`, `finish-work`, `visual-work` and `model-choice` are also linked into `~/.claude/rules/`.
 
 No compressed writing mode is installed. Caveman was removed on 2026-12-22, because
 rules that drop grammar make Opus 5.6 harder to read. `personality: pragmatic`
