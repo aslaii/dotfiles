@@ -20,7 +20,6 @@ skills:
   enableCodexUser: false
   includeSkills:
     - ponytail
-    - caveman
     - axe
     - mobii-ship
     - mobii-update
@@ -46,6 +45,7 @@ modelRoles:
   commit: opencode-go/glm-5.3-flash:low
   memory: opencode-go/glm-5.3-flash:low
 defaultThinkingLevel: medium
+personality: pragmatic
 tier:
   openai: priority
   subagent: inherit

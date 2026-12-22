@@ -98,13 +98,18 @@ the check. The binary is the same artifact OMO already installs through
 package tree, which is not on the plugin's search path, hence the separate copy
 in `~/.local/bin`.
 
-## Persistent response modes
+## Rules and writing style
 
-`agent/skills/caveman/SKILL.md` vendors only the upstream core `caveman` skill
-from release `v2.6.0` (commit
-`b82c0ad42c2bedc1f2cd78e414dadfaffbaaeec3`). No separate SimpleEnglish,
-ASD-STE100, Cavecrew, Caveman proxy, MCP shrink, statusline, `caveman-*` skill,
-or hook is installed.
+`agent/rules/*.md` holds the global rules. Rules with `alwaysApply: true` are in
+every system prompt; the others are listed by description and read on demand.
+`writing`, `finish-work` and `visual-work` are also linked into `~/.claude/rules/`.
+
+No compressed writing mode is installed. Caveman was removed on 2026-12-22, because
+rules that drop grammar make Opus 5.6 harder to read. `personality: pragmatic`
+replaces OMP's default voice, which asks for sentence fragments.
+
+`~/joyride/.omp/config.yml` lifts the `includeSkills` allowlist for JoyRide sessions
+only, so they load the `dr-lab` and learned skills.
 
 Restart OMP after restoring.
 
