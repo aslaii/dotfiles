@@ -19,6 +19,7 @@ skills:
     - impeccable
     - omp-prompt
     - xcodebuildmcp-cli
+    - caveman
     - "*/caveman"
 modelRoles:
   default: anthropic/claude-opus-5-6:medium
@@ -36,6 +37,7 @@ modelRoles:
   commit: stencil/meta/muse-glimmer-1.5:low
   memory: stencil/meta/muse-glimmer-1.5:low
 defaultThinkingLevel: medium
+personality: pragmatic
 tier:
   subagent: inherit
   anthropic: none
