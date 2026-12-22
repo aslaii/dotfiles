@@ -19,11 +19,11 @@ carries everything:
 
 | Role | Model | Pool |
 | --- | --- | --- |
-| `default` | `anthropic/claude-opus-5-5:medium` | Claude Max |
+| `default` | `anthropic/claude-opus-5-6:medium` | Claude Max |
 | `plan`, `planner` | `anthropic/claude-fable-5-2:high` | Claude Fable weekly limit (separate) |
 | `slow` (`terra`) | `openai-codex/gpt-6.2-sol:high` | Codex |
 | `task` | `opencode-go/glm-5.3:high` | OpenCode Go |
-| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-sonnet-5-5:high` | Claude Max |
+| `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-sonnet-5-6:high` | Claude Max |
 | `verify` (`verifier`) | `openai-codex/gpt-6.1-terra:medium` | Codex |
 | `vision`, `advisor`, `research` (`researcher`) | `antigravity-cli/gemini-4-hydrogen:medium` | Antigravity |
 | `smol` (`scout`) | `opencode-go/deepseek-v4.1-flash:low` | OpenCode Go |
