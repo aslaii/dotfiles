@@ -14,31 +14,31 @@ config contains no credentials.
 
 ## Model routing
 
-`agent/config.yml` spreads roles across four subscriptions so no single quota
-carries everything:
+`agent/config.yml` spreads roles across Claude, Antigravity, and Stencil, with
+OpenCode Go as a fallback:
 
 | Role | Model | Pool |
 | --- | --- | --- |
 | `default` | `anthropic/claude-opus-5-6:medium` | Claude Max |
-| `plan`, `planner` | `anthropic/claude-fable-5-2:high` | Claude Fable weekly limit (separate) |
-| `slow` (`terra`) | `openai-codex/gpt-6.2-sol:high` | Codex |
-| `task` | `opencode-go/glm-5.3:high` | OpenCode Go |
+| `plan`, `planner`, `slow` (`terra`) | `anthropic/claude-opus-5-6:high` | Claude Max |
+| `task` | `anthropic/claude-opus-5-6:medium` | Claude Max |
+| `fast_worker` (`sonic`) | `anthropic/claude-sonnet-5-6:low` | Claude Max |
 | `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-opus-5-6:low` | Claude Max |
-| `verify` (`verifier`) | `openai-codex/gpt-6.1-terra:medium` | Codex |
-| `vision`, `advisor`, `research` (`researcher`) | `antigravity-cli/gemini-4-hydrogen:medium` | Antigravity |
-| `smol` (`scout`) | `opencode-go/deepseek-v4.1-flash:low` | OpenCode Go |
-| `tiny` (`sonic`), `commit`, `memory` | `opencode-go/glm-5.3-flash:low` | OpenCode Go |
+| `verify` (`verifier`), `vision`, `advisor`, `research` (`researcher`) | `antigravity-cli/gemini-4-neon:high` | Antigravity |
+| `smol` (`scout`), `tiny`, `commit`, `memory` | `stencil/meta/muse-glimmer-1.5:low` | Stencil |
 
-- Every role has a cross-provider `retry.fallbackChains` entry, keyed by role
-  only: `provider/*` keys would outrank role chains.
+- `default` and `plan` have empty fallback chains, so the main session never
+  switches models. Every other role has a `retry.fallbackChains` entry, keyed by
+  role only: `provider/*` keys would outrank role chains.
+- Allowed levels: Opus 5.6 `medium` or `high`, Sonnet 5.6 `low`, and Opus 5.6
+  `low` where Sonnet `medium` would fit. Antigravity runs only Neon `high`.
+  OpenCode Go runs only `deepseek-v4.1-flash` (V4.1 Flash 1214).
+- `task.capEffortAtParent` and `task.enableEffort` are off. Otherwise a `medium`
+  main session, or a per-spawn hint, would change those levels.
 - `task.agentModelOverrides` is the single place agents get their model; agent
   files carry no `model:` line.
 - `task.prewalk` is off, so subagents never hand edits to the `smol` model.
 - OpenCode Go models accept only `low`, `high`, and `max` thinking.
-- Gemini 4 Neon works in `agy` 1.5.12 but is missing from OMP 19.0.0's built-in
-  `antigravity-cli` roster, and `gemini-4-carbon` is listed but rejected. Switch
-  `vision`, `advisor`, and `research` to `antigravity-cli/gemini-4-neon:high`
-  once `omp models antigravity-cli` lists it.
 
 ## Isolation
 
