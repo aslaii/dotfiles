@@ -6,7 +6,6 @@ disabledProviders:
   - mcp-json
 disabledExtensions:
   - extension-module:pi-extension
-  - extension-module:extensions
   - extension-module:rcg
   - extension-module:moshi-hooks
   - extension-module:rtk

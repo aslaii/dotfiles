@@ -47,7 +47,12 @@ OpenCode Go as a fallback:
 `disabledProviders` blocks `agent-plugins`, `claude`, `claude-md`,
 `claude-plugins`, and `mcp-json`, so OMP ignores Claude Code config, Claude
 marketplace plugins (pstack agents), portable agent plugins, repository
-`CLAUDE.md`, and repository `.mcp.json`. OMP enforces this list natively.
+`CLAUDE.md`, and repository `.mcp.json`. OMP enforces this list natively. Project
+`.claude/skills` folders are the exception: `skills.customDirectories` scans them.
+
+`disabledExtensions` keeps the RCG and RTK extensions that the installer generates,
+the Moshi hooks and Ponytail's extension from loading. Do not add
+`extension-module:extensions` there: that is the comment checker.
 
 ## Resource guard
 
@@ -116,18 +121,6 @@ replaces OMP's default voice, which asks for sentence fragments.
 only, so they load the `dr-lab` and learned skills.
 
 Restart OMP after restoring.
-
-## herdr tracking
-
-Install the official OMP integration on each machine; OMP loads it as a normal
-extension:
-
-```bash
-herdr integration install omp
-herdr integration status
-```
-
-Keep `extension-module:herdr-omp-agent-state` out of `disabledExtensions`.
 
 ## What restores, what does not
 
