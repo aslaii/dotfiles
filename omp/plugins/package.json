@@ -2,7 +2,7 @@
   "name": "omp-plugins",
   "private": true,
   "dependencies": {
-    "@dietrichgebert/ponytail": "https://github.com/DietrichGebert/ponytail",
+    "@dietrichgebert/ponytail": "https://github.com/DietrichGebert/ponytail#v5.3.2",
     "pi-comment-checker": "npm:pi-comment-checker@^0.5.2"
   }
 }

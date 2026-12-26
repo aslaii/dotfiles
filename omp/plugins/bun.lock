@@ -5,7 +5,7 @@
     "": {
       "name": "omp-plugins",
       "dependencies": {
-        "@dietrichgebert/ponytail": "https://github.com/DietrichGebert/ponytail",
+        "@dietrichgebert/ponytail": "https://github.com/DietrichGebert/ponytail#v5.3.2",
         "pi-comment-checker": "npm:pi-comment-checker@^0.5.2",
       },
     },
@@ -55,7 +55,7 @@
 
     "@borewit/text-codec": ["@borewit/text-codec@0.2.2", "", {}, "sha512-DDaRehssg1aNrH4+2hnj1B7vnUGEjU6OIlyRdkMd0aUdIUvKXrJfXsy8LVtXAy7DRvYVluWbMspsRhz2lcW0mQ=="],
 
-    "@dietrichgebert/ponytail": ["@dietrichgebert/ponytail@github:DietrichGebert/ponytail#2ed6c52", {}, "DietrichGebert-ponytail-2ed6c52", "sha512-oLxhpyBiVHCavNr2XjZ8QZP2PpvxUEkg+IU6qveqMeywHaebedOghnIfVobyFyeSchHKRKRf784Bg9FleVcNjw=="],
+    "@dietrichgebert/ponytail": ["@dietrichgebert/ponytail@github:DietrichGebert/ponytail#16352ac", {}, "DietrichGebert-ponytail-16352ac", "sha512-f25oc9grG+NzBHqjBx+qP9HZ+HtMvI6YTYvMnyNlhLEO8AJInemBC8IebvSQzaieizhM1NfzVv3bNf8En8ouIg=="],
 
     "@google/genai": ["@google/genai@1.52.0", "", { "dependencies": { "google-auth-library": "^10.3.0", "p-retry": "^4.6.2", "protobufjs": "^7.5.4", "ws": "^8.18.0" }, "peerDependencies": { "@modelcontextprotocol/sdk": "^1.25.2" }, "optionalPeers": ["@modelcontextprotocol/sdk"] }, "sha512-gwSvbpiN/17O9TbsqSsE/OzZcpv5Fo4RQjdngGgogtuB9RsyJ8ZHhX5KjHj1bp5N9snN2eK8LDGXSaWW2hof8Q=="],
 
