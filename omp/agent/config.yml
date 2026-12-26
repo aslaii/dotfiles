@@ -110,7 +110,7 @@ retry:
     vision:
       - stencil/meta/muse-glimmer-1.5:high
     advisor:
-      - stencil/meta/muse-glimmer-1.5:high
+      - anthropic/claude-opus-5-6:low
     research:
       - stencil/meta/muse-glimmer-1.5:high
     smol:
