@@ -50,8 +50,8 @@ marketplace plugins (pstack agents), portable agent plugins, repository
 `CLAUDE.md`, and repository `.mcp.json`. OMP enforces this list natively. Project
 `.claude/skills` folders are the exception: `skills.customDirectories` scans them.
 
-`disabledExtensions` keeps the RCG and RTK extensions that the installer generates,
-the Moshi hooks and Ponytail's extension from loading. Do not add
+`disabledExtensions` keeps the RCG and RTK extensions that the installer generates
+and Ponytail's extension from loading. Do not add
 `extension-module:extensions` there: that is the comment checker.
 
 ## Resource guard

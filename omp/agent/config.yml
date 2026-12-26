@@ -7,7 +7,6 @@ disabledProviders:
 disabledExtensions:
   - extension-module:pi-extension
   - extension-module:rcg
-  - extension-module:moshi-hooks
   - extension-module:rtk
 skills:
   enablePiUser: false
