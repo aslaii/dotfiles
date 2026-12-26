@@ -21,5 +21,5 @@ agents: main
 ## How much to check
 
 - Run the tests for what you changed, once. Do not repeat a passing check unless the user asks.
-- If the repo has a `verify-*` skill that covers the behavior you changed, run it before you finish, even when it takes minutes. For payments, sync or a release, an agent that did not write the code runs it and is told not to edit.
+- If the repo has a `verify-*` skill that covers the behavior you changed, run it before you finish, even when it takes minutes. If it needs a deploy first, or posts or changes something other people see, run it only when the task has reached that step. For payments, sync or a release, an agent that did not write the code runs it and is told not to edit.
 - A risky change (a migration, a payment path, a bug that is hard to reproduce) gets as much checking as it needs.
