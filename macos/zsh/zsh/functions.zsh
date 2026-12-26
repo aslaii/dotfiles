@@ -31,13 +31,27 @@ function nvimGoToLine {
   fi
 }
 
-function set_shell_theme() {
-  local defaults_result
+function read_shell_theme() {
+  local defaults_result cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
   defaults_result="$(defaults read -g AppleInterfaceStyle 2>/dev/null || true)"
   if [[ "$defaults_result" == "Dark" ]]; then
     export BAT_THEME="Catppuccin-Mocha"
   else
     export BAT_THEME="Catppuccin-Latte"
+  fi
+  [[ -d $cache_dir ]] || mkdir -p "$cache_dir"
+  print -r -- "$BAT_THEME" >| "$cache_dir/bat-theme"
+}
+
+# `set_shell_theme cached` starts from the last known theme; the caller then
+# runs read_shell_theme once the prompt is up.
+function set_shell_theme() {
+  local theme_cache="${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bat-theme"
+  if [[ $1 == cached && -s $theme_cache ]]; then
+    read -r BAT_THEME < "$theme_cache"
+    export BAT_THEME
+  else
+    read_shell_theme
   fi
 
   if ! command -v oh-my-posh >/dev/null 2>&1; then
@@ -48,12 +62,19 @@ function set_shell_theme() {
   local omp_config_path="$HOME/.zsh/catppuccin.omp.json"
 
   if [ -f "$omp_config_path" ]; then
-    local omp_script
-    omp_script=$(oh-my-posh init zsh --config "$omp_config_path")
-    local omp_exit_code=$?
-
-    if [[ ${omp_exit_code} -eq 0 && -n "${omp_script}" ]]; then
-      source <(echo "${omp_script}")
+    # The init script only changes with the binary or the config, so cache it,
+    # keyed by the Homebrew version directory.
+    local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+    local cache="$cache_dir/oh-my-posh-${commands[oh-my-posh]:A:h:h:t}.zsh"
+    if [[ ! -s $cache || $omp_config_path -nt $cache ]]; then
+      mkdir -p "$cache_dir"
+      oh-my-posh init zsh --config "$omp_config_path" --print >| "$cache" || rm -f "$cache"
+    fi
+    if [[ -s $cache ]]; then
+      source "$cache"
+      # The cached script carries the session ID of the shell that wrote it.
+      zmodload zsh/datetime
+      export POSH_SESSION_ID="$$-${EPOCHREALTIME/./}-$RANDOM"
     fi
   fi
 }
