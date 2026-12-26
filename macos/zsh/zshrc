@@ -16,33 +16,33 @@ ulimit -n 61440 2>/dev/null
 export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
-mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+_zsh_cache="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+for _dir in "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$_zsh_cache"; do
+  [[ -d $_dir ]] || mkdir -p "$_dir"
+done
+unset _dir
 
-export PATH="$HOME/.local/bin:$PATH"
+typeset -U path fpath
 export PATH="$HOME/.bun/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 
 # --- Zinit Plugin Manager ---
-if [ ! -f "$HOME/.zinit/bin/zinit.zsh" ]; then
-  mkdir -p "$HOME/.zinit"
-  git clone https://github.com/zdharma-continuum/zinit.git "$HOME/.zinit/bin"
-fi
-source "$HOME/.zinit/bin/zinit.zsh"
-
-# --- Plugins ---
-zinit ice wait lucid
-zinit light zsh-users/zsh-autosuggestions
-
-zinit ice wait lucid atload"bindkey '^[[A' history-substring-search-up; bindkey '^[[B' history-substring-search-down"
-zinit light zsh-users/zsh-history-substring-search
-
-# Syntax highlighting MUST load last (synchronous, not Turbo)
-zinit light zdharma-continuum/fast-syntax-highlighting
+# Loaded on first use only (install or `zinit update`): sourcing it costs 17ms.
+zinit() {
+  unfunction zinit
+  if [ ! -f "$HOME/.zinit/bin/zinit.zsh" ]; then
+    mkdir -p "$HOME/.zinit"
+    git clone https://github.com/zdharma-continuum/zinit.git "$HOME/.zinit/bin"
+  fi
+  source "$HOME/.zinit/bin/zinit.zsh"
+  zinit "$@"
+}
 
 # --- Source Aliases and Functions ---
 [ -f "$HOME/.zsh/aliases.zsh" ] && source "$HOME/.zsh/aliases.zsh"
 [ -f "$HOME/.zsh/functions.zsh" ] && source "$HOME/.zsh/functions.zsh"
 
-set_shell_theme
+if [[ -o zle ]]; then set_shell_theme cached; else set_shell_theme; fi
 
 # --- FZF & Bat ---
 if command -v fzf >/dev/null 2>&1; then
@@ -62,13 +62,18 @@ fi
 
 # --- Zoxide ---
 if command -v zoxide >/dev/null 2>&1; then
-  eval "$(zoxide init zsh)"
+  # Keyed by the Homebrew version directory, so an upgrade writes a new one.
+  _zoxide_init="$_zsh_cache/zoxide-${commands[zoxide]:A:h:h:t}.zsh"
+  [[ -s $_zoxide_init ]] || zoxide init zsh >| "$_zoxide_init"
+  source "$_zoxide_init"
+  unset _zoxide_init
 fi
 
 # --- fnm (Node) ---
-if command -v fnm >/dev/null 2>&1; then
-  eval "$(fnm env --use-on-cd)"
-fi
+# The default Node is on PATH at once; _init_fnm swaps in the per-shell one.
+_fnm_default_bin="$XDG_DATA_HOME/fnm/aliases/default/bin"
+_fnm_flags=(--use-on-cd)
+path=("$_fnm_default_bin" $path)
 
 export OMO_HERDR_DAG_NODE="$HOME/.local/share/fnm/aliases/lts-latest/bin/node"
 
@@ -79,8 +84,103 @@ case ":$PATH:" in
   *) export PATH="$PNPM_HOME/bin:$PATH" ;;
 esac
 
-# --- bun completions ---
-[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
+# The following lines have been added by Docker Desktop to enable Docker CLI completions.
+fpath=($HOME/.docker/completions $fpath)
+# End of Docker CLI completions
+fpath=("$XDG_DATA_HOME/zsh/site-functions" $fpath)
 
-# bun completions
-[ -s "/Users/aslaii/.bun/_bun" ] && source "/Users/aslaii/.bun/_bun"
+[[ -r "$HOME/.config/herdr/omo.zsh" ]] && source "$HOME/.config/herdr/omo.zsh"
+alias claude-sp='CLAUDE_CONFIG_DIR=$HOME/.claude-sp claude'
+
+# Added by Antigravity CLI installer
+export PATH="$HOME/.local/bin:$PATH"
+
+# --- This machine only ---
+# Untracked. It may append its own steps to _deferred.
+_deferred=(_init_prompt _init_completion _init_plugins _init_fnm)
+[[ -r "$HOME/.zshrc.local" ]] && source "$HOME/.zshrc.local"
+
+# --- Deferred startup ---
+# Runs once the first prompt is on screen, one step per idle moment.
+# compinit must run ONLY here: a second call with another fpath rebuilds the
+# completion dump in every new shell (~160ms each time).
+_init_completion() {
+  local dump="$_zsh_cache/zcompdump" dir
+  for dir in $fpath; do
+    # A completion was added or removed since the dump was written.
+    [[ $dir -nt $dump ]] && { rm -f "$dump" "$dump.zwc"; break }
+  done
+  autoload -Uz compinit
+  if [[ -s $dump ]]; then
+    compinit -C -d "$dump"
+  else
+    # -i: skip insecure folders instead of asking in the middle of the prompt.
+    compinit -i -d "$dump" && zcompile "$dump"
+  fi
+  [[ -s $HOME/.bun/_bun ]] && source "$HOME/.bun/_bun"
+  (( ${+functions[__zoxide_z_complete]} )) && compdef __zoxide_z_complete z
+}
+
+_load_plugin() {
+  local file="$HOME/.zinit/plugins/${1:h}---${1:t}/${1:t}.plugin.zsh"
+  if [[ -r $file ]]; then source "$file"; else zinit light "$1"; fi
+}
+
+_init_plugins() {
+  _load_plugin zsh-users/zsh-autosuggestions
+  _load_plugin zsh-users/zsh-history-substring-search
+  # Arrows arrive as ^[O* when the terminal is in application mode.
+  bindkey '^[[A' history-substring-search-up '^[OA' history-substring-search-up
+  bindkey '^[[B' history-substring-search-down '^[OB' history-substring-search-down
+  # Syntax highlighting MUST load last
+  _load_plugin zdharma-continuum/fast-syntax-highlighting
+  _zsh_autosuggest_start
+}
+
+_init_fnm() {
+  (( ${+commands[fnm]} )) || return
+  local -a before=($path)
+  eval "$(fnm env $_fnm_flags --shell zsh)"
+  # Keep PATH order: the per-shell Node takes the default's place.
+  path=("${before[@]/#%$_fnm_default_bin/$FNM_MULTISHELL_PATH/bin}")
+}
+
+# The first prompt is drawn by zsh itself, matching catppuccin.omp.json minus
+# git; oh-my-posh then replaces it in place.
+if [[ -o zle ]] && (( ${+functions[_omp_precmd]} )); then
+  add-zsh-hook -d precmd _omp_precmd
+  if [[ $BAT_THEME == Catppuccin-Mocha ]]; then
+    _instant_prompt='%F{#a6e3a1}➜ %F{#cba6f7}%D{%H:%M} %F{#f5c2e7}%n %F{#89b4fa}%1~ %f'
+  else
+    _instant_prompt='%F{#40a02b}➜ %F{#8839ef}%D{%H:%M} %F{#ea76cb}%n %F{#1e66f5}%1~ %f'
+  fi
+  PS1=$_instant_prompt
+fi
+
+_init_prompt() {
+  read_shell_theme
+  [[ -n $_instant_prompt ]] || return
+  add-zsh-hook precmd _omp_precmd
+  # Swap only our part: the terminal's shell integration wraps PS1 in marks.
+  local shown=$PS1
+  true
+  _omp_precmd
+  PS1=${shown/"$_instant_prompt"/$PS1}
+  unset _instant_prompt
+  zle reset-prompt
+}
+
+_run_deferred() {
+  zle -F $1
+  exec {1}<&-
+  local step=$_deferred[1]
+  shift _deferred
+  $step
+  (( $#_deferred )) && _schedule_deferred
+}
+_schedule_deferred() {
+  local fd
+  exec {fd}</dev/null
+  zle -F $fd _run_deferred
+}
+[[ -o zle ]] && _schedule_deferred

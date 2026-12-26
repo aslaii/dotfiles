@@ -118,6 +118,3 @@ function opencode() {
   fi
   command opencode "$@"
 }
-
-    --extension "${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}/extensions/herdr-omp-agent-state.ts" \
-    --extension "${PI_CODING_AGENT_DIR:-$HOME/.omp/agent}/extensions/comment-checker-hashline.ts" \
