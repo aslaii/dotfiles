@@ -14,10 +14,12 @@ skills:
   enablePiUser: false
   enablePiProject: false
   enableAgentsUser: true
-  enableAgentsProject: false
+  enableAgentsProject: true
   enableClaudeUser: false
   enableClaudeProject: false
   enableCodexUser: false
+  customDirectories:
+    - .claude/skills
   includeSkills:
     - ponytail
     - axe
@@ -25,6 +27,15 @@ skills:
     - mobii-update
     - agent-browser
     - git-flow
+    - impeccable
+    - "verify-*"
+    - "release-*"
+  manualSkills:
+    - agent-browser
+    - mobii-ship
+    - mobii-update
+  ignoredSkills:
+    - verify-cab-port-prs
 edit:
   mode: apply_patch
 tools:
