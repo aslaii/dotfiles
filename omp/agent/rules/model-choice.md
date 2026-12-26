@@ -6,4 +6,4 @@ agents: main
 
 # Model choice
 
-Never run Sonnet 5.6 above medium effort, wherever the level is set. When medium is not enough, use Opus 5.6 on low, which scores higher and costs less.
+Run Sonnet 5.6 only on low effort, wherever the level is set. When low is not enough, use Opus 5.6 on low.
