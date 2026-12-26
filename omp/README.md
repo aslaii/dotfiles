@@ -24,11 +24,13 @@ OpenCode Go as a fallback:
 | `task` | `anthropic/claude-opus-5-6:medium` | Claude Max |
 | `fast_worker` (`sonic`) | `anthropic/claude-sonnet-5-6:low` | Claude Max |
 | `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-opus-5-6:low` | Claude Max |
+| `second_opinion` (`fable`), only when asked for by name | `anthropic/claude-fable-5-2:high` | Claude Max |
 | `verify` (`verifier`), `vision`, `advisor`, `research` (`researcher`) | `antigravity-cli/gemini-4-neon:high` | Antigravity |
 | `smol` (`scout`), `tiny`, `commit`, `memory` | `stencil/meta/muse-glimmer-1.5:low` | Stencil |
 
 - `default` and `plan` have empty fallback chains, so the main session never
-  switches models. Every other role has a `retry.fallbackChains` entry, keyed by
+  switches models. `second_opinion` has one too, so no other model answers as
+  Fable. Every other role has a `retry.fallbackChains` entry, keyed by
   role only: `provider/*` keys would outrank role chains.
 - Allowed levels: Opus 5.6 `medium` or `high`, Sonnet 5.6 `low`, and Opus 5.6
   `low` where Sonnet `medium` would fit. Antigravity runs only Neon `high`.

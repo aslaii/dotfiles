@@ -42,6 +42,7 @@ edit:
 tools:
   approvalMode: yolo
 modelRoles:
+  second_opinion: anthropic/claude-fable-5-2:high
   default: anthropic/claude-opus-5-6:medium
   plan: anthropic/claude-opus-5-6:high
   planner: anthropic/claude-opus-5-6:high
@@ -95,6 +96,7 @@ task:
     planner: "@planner"
     verifier: "@verify"
     researcher: "@research"
+    fable: "@second_opinion"
   isolation:
     enabled: true
     commits: ai
@@ -107,6 +109,7 @@ retry:
   fallbackChains:
     default: []
     plan: []
+    second_opinion: []
     planner:
       - antigravity-cli/gemini-4-neon:high
     review:
