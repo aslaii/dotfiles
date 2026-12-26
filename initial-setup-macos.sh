@@ -307,6 +307,8 @@ emit_symlink_map() {
   echo "${DOTFILES_DIR}/ghostty/config|${ghostty_target}"
   echo "${DOTFILES_DIR}/codex|${config_root}/codex"
   echo "${DOTFILES_DIR}/nvim|${config_root}/nvim"
+  echo "${DOTFILES_DIR}/scripts/sim-gate.sh|${HOME}/.local/bin/xcrun"
+  echo "${DOTFILES_DIR}/scripts/sim-gate.sh|${HOME}/.local/bin/xcodebuild"
 }
 
 check_link() {

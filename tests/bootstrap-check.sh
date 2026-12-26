@@ -119,9 +119,12 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   ln -s "$REPO/ghostty/config" "$iso/Library/Application Support/com.mitchellh.ghostty/config"
   ln -s "$REPO/codex" "$iso/.config/codex"
   ln -s "$REPO/nvim" "$iso/.config/nvim"
+  mkdir -p "$iso/.local/bin"
+  ln -s "$REPO/scripts/sim-gate.sh" "$iso/.local/bin/xcrun"
+  ln -s "$REPO/scripts/sim-gate.sh" "$iso/.local/bin/xcodebuild"
   rc=0
   out="$(run_check "$MACOS_SCRIPT" "$iso" "$stub" 2>&1)" || rc=$?
-  if [[ $rc -eq 0 ]] && [[ "$out" == *"All 11 symlinks OK"* ]]; then
+  if [[ $rc -eq 0 ]] && [[ "$out" == *"All 13 symlinks OK"* ]]; then
     pass "macos --check green on fully linked HOME"
   else
     fail "macos --check green on fully linked HOME (rc=$rc)"
