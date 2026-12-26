@@ -103,6 +103,8 @@ in `~/.local/bin`.
 `agent/rules/*.md` holds the global rules. Rules with `alwaysApply: true` are in
 every system prompt; the others are listed by description and read on demand.
 `writing`, `finish-work`, `visual-work` and `model-choice` are also linked into `~/.claude/rules/`.
+Claude Code loads every rule in full, so `drafting` and `investigation` are linked there as skills instead.
+JoyRide-only rules and settings live in `dr-lab/omp/`, linked into `~/joyride/.omp/`.
 
 No compressed writing mode is installed. Caveman was removed on 2026-12-22, because
 rules that drop grammar make Opus 5.6 harder to read. `personality: pragmatic`

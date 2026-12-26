@@ -34,6 +34,7 @@ skills:
     - agent-browser
     - mobii-ship
     - mobii-update
+    - "release-*"
   ignoredSkills:
     - verify-cab-port-prs
 edit:

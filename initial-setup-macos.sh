@@ -525,6 +525,12 @@ main() {
       [[ -f "$rule" ]] || continue
       link_file "$rule" "${omp_root}/agent/rules/$(basename "$rule")"
     done
+    for rule in writing finish-work visual-work model-choice; do
+      link_file "${DOTFILES_DIR}/omp/agent/rules/${rule}.md" "${HOME}/.claude/rules/${rule}.md"
+    done
+    for rule in drafting investigation; do
+      link_file "${DOTFILES_DIR}/omp/agent/rules/${rule}.md" "${HOME}/.claude/skills/${rule}/SKILL.md"
+    done
     for manifest in package.json bun.lock omp-plugins.lock.json; do
       link_file "${DOTFILES_DIR}/omp/plugins/${manifest}" "${omp_root}/plugins/${manifest}"
     done
