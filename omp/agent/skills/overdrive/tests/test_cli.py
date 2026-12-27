@@ -83,7 +83,10 @@ class CliTest(unittest.TestCase):
     def set_pane_width(self, cols):
         block = {"id": MAIN_PANE, "cols": cols, "focused": True}
         session = {"name": "shop session", "shown": True, "tabs": [{"shown": True, "blocks": [block]}]}
-        write(os.path.join(self.bin, "tern-ls.json"), json.dumps({"sessions": [session]}))
+        self.set_sessions(session)
+
+    def set_sessions(self, *sessions):
+        write(os.path.join(self.bin, "tern-ls.json"), json.dumps({"sessions": sessions}))
 
     def tern_calls(self):
         return [json.loads(line) for line in read(os.path.join(self.bin, "tern-calls.jsonl")).splitlines()]
@@ -220,24 +223,25 @@ class UpTest(RunTest):
             self.cli("full-send")
             self.assertEqual(self.run_doc()["landing"]["mode"], "full-send")
 
-    def test_a_run_gets_its_own_session_with_the_board_beside_a_wide_main(self):
+    def test_a_run_gets_its_own_session_and_the_shared_board(self):
         self.up()
         calls = self.tern_calls()
-        self.assertIn(["new", "session", "Shop Fixes"], [c[:3] for c in calls])
+        self.assertEqual([c[2] for c in calls if c[:2] == ["new", "session"]], ["Shop Fixes", "Overdrive"])
         self.assertIn(["unpark", str(MAIN_PANE), "Shop Fixes"], calls)
-        self.assertIn(["move", str(BOARD_PANE), "right-of", str(MAIN_PANE)], calls)
         self.assertIn(["rename", str(MAIN_PANE), "MAIN: Shop Fixes"], calls)
 
-    def test_a_narrow_main_comes_before_the_board_in_the_runs_session(self):
-        self.set_pane_width(149)
+    def test_a_second_run_uses_the_board_that_is_open(self):
+        board = {"id": BOARD_PANE, "focused": False, "exited": None, "args": ["-c", "python3 /x/overdrive/lib/board.py"]}
+        main = {"id": MAIN_PANE, "focused": True}
+        self.set_sessions({"name": "work", "shown": True, "tabs": [{"shown": True, "blocks": [main]}]},
+                          {"name": "Overdrive", "shown": False, "tabs": [{"shown": True, "blocks": [board]}]})
         self.up()
-        moved = [c for c in self.tern_calls() if c[0] in ("unpark", "move")]
-        self.assertEqual(moved, [["unpark", str(MAIN_PANE), "Shop Fixes"], ["unpark", str(BOARD_PANE), "Shop Fixes", "--no-focus"]])
+        self.assertEqual([c[2] for c in self.tern_calls() if c[0] == "new"], ["Shop Fixes"])
 
     def test_main_returns_to_its_old_session_when_the_move_fails(self):
         tern = os.path.join(self.bin, "tern")
         write(tern, FAKE_TERN + "\nif sys.argv[1] == 'unpark' and 'Shop Fixes' in sys.argv: sys.exit('no window')\n", executable=True)
-        self.assertIn("did not arrange the tabs", self.up())
+        self.assertIn("This conversation stays where it is", self.up())
         self.assertIn(["unpark", str(MAIN_PANE)], self.tern_calls())
 
     def test_the_run_starts_when_tern_does_not_answer(self):

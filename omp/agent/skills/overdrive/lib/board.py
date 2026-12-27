@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 import argparse, bisect, datetime, json, math, os, re, select, shutil, signal, sqlite3, sys, tempfile, termios, time, tty
 
-from common import (CLAUDE_HOLD, DEEPSEEK, FABLE, GATES, LIVE, MODEL_NAMES, NEON, OPUS, ORCHESTRATOR, die, find_run, load_hosts,
-                    model_label, run_dir, span)
-from store import Store
+from common import (CLAUDE_HOLD, DEEPSEEK, FABLE, GATES, LIVE, MODEL_NAMES, NEON, OPUS, ORCHESTRATOR, RUNS, die, load_hosts,
+                    model_label, span)
+from store import Store, now_iso
 
 SURFACE = "overdrive"
 TABS = {"overview": "Overview", "models": "Models", "devices": "Devices", "log": "Log"}
 TAB_ICONS = {"overview": "grid", "models": "sparkle", "devices": "laptop", "log": "list"}
 STORE_KINDS = ("request", "decision", "worker", "host", "limits", "model", "owned", "gate", "verdict", "live", "pattern", "landed")
+KINDS_PER_RUN = tuple(kind for kind in STORE_KINDS if kind not in ("host", "limits", "model"))
 WIDE_FROM_COLS = 105
 SECONDS_BETWEEN_LOOKS, SECONDS_BETWEEN_HIDDEN_LOOKS = 0.5, 10
 SECONDS_BETWEEN_TEXT_REFRESHES = 15
@@ -17,7 +18,6 @@ WORKER_QUIET_AFTER = 15 * 60
 LIMITS_OLD_AFTER = 15 * 60
 DAEMON_QUIET_AFTER = 60
 LOG_LENGTH = 80
-FINISHED_WORKERS_IN_TEAM = 3
 UNFOLDED_EVENTS_NARROW, UNFOLDED_EVENTS_WIDE = 15, 40
 UNFOLDED_HEALTH_ROWS = 8
 SECONDS_PER_HISTORY_SAMPLE = 2
@@ -46,6 +46,7 @@ EVENT_ICONS = {"worker_started": ("play", "accent"), "worker_crashed": ("warn", 
                "pause": ("pause", "warning"), "go": ("play", "success"), "allow": ("lock", "info"), "deny": ("lock", "warning")}
 PLAIN_EVENT_ICON = ("info", "muted")
 BUSY_ENOUGH_FOR_A_CHART = 25
+SHELL_CODE = re.compile(r"[$;|&=<>]")
 COMMIT = re.compile(r" at [0-9a-f]{7,40}\b")
 EVENTS_THAT_SAY_NOTHING_NEW = ("queued", "stop", "turn_ended")
 CHECK_NAMES = ("Code", "Tests", "Review", "Live")
@@ -204,6 +205,72 @@ class Source:
             return False
 
 
+def merge(snapshots):
+    """Joins the runs into one: their items keep apart by run, while hosts, limits and models are shared."""
+    data = {"runs": {}, "events": [], **{kind: {} for kind in STORE_KINDS}}
+    for name, one in snapshots.items():
+        if not one["run"]:
+            continue
+        reports = [to_ms(host["at"]) for host in one["host"].values() if host.get("at")]
+        data["runs"][name] = {**one["run"], "heardAt": max(reports, default=None)}
+        for kind in KINDS_PER_RUN:
+            for id, doc in one[kind].items():
+                data[kind][f"{name}/{id}"] = {**doc, "run": name, "key": f"{name}/{id}"}
+        for kind in ("host", "limits"):
+            for id, doc in one[kind].items():
+                if to_ms(doc.get("at") or 0) >= to_ms(data[kind].get(id, {}).get("at") or 0):
+                    data[kind][id] = doc
+        for id, doc in one["model"].items():
+            total = data["model"].setdefault(id, {})
+            for field, value in doc.items():
+                total[field] = total.get(field, 0) + value if isinstance(value, (int, float)) else value
+        data["events"] += [{**event, "run": name} for event in one["events"]]
+    data["events"] = sorted(data["events"], key=lambda event: to_ms(event["ts"]))[-LOG_LENGTH:]
+    return data
+
+
+class Runs:
+    """Every run that is active, and those that ended while the board was open. Or only the run asked for."""
+
+    def __init__(self, folder=RUNS, only=None):
+        self.folder, self.only, self.sources, self.ended_before, self.data = folder, only, {}, set(), merge({})
+
+    def close(self):
+        for source in self.sources.values():
+            source.close()
+
+    def names(self):
+        if self.only:
+            return [self.only]
+        return sorted(os.listdir(self.folder)) if os.path.isdir(self.folder) else []
+
+    def find_new_runs(self):
+        found = False
+        for name in self.names():
+            if name in self.sources or name in self.ended_before:
+                continue
+            source = Source(os.path.join(self.folder, name, "state.db"))
+            source.found_news()
+            run = source.data["run"] if source.data else {}
+            if run and (self.only or run.get("state") != "done"):
+                self.sources[name], found = source, True
+                continue
+            source.close()
+            if run:
+                self.ended_before.add(name)
+        return found
+
+    def found_news(self):
+        changed = [source.found_news() for source in self.sources.values()]
+        if not self.find_new_runs() and not any(changed):
+            return False
+        self.data = merge({name: source.data for name, source in self.sources.items()})
+        for name, source in self.sources.items():
+            if name in self.data["runs"]:
+                self.data["runs"][name]["missing"] = source.missing
+        return True
+
+
 def to_ms(when):
     if not isinstance(when, str):
         return when
@@ -246,13 +313,21 @@ def model_icon(spec):
 
 
 class View:
-    def __init__(self, data, hosts, tab="overview", cols=140, now=None, missing=False):
-        self.data, self.tab, self.wide, self.missing = data, tab, cols >= WIDE_FROM_COLS, missing
+    def __init__(self, data, hosts, tab="overview", cols=140, now=None):
+        self.data, self.tab, self.wide = data, tab, cols >= WIDE_FROM_COLS
         self.now = time.time() if now is None else now
-        if data:
-            self.run, self.workers = data["run"], data["worker"]
-            self.hosts = {key: {"name": config["name"], **data["host"].get(key, {})} for key, config in hosts.items()}
-            self.finished = self.run.get("state") == "done"
+        self.runs, self.workers = data["runs"], data["worker"]
+        self.hosts = {key: {"name": config["name"], **data["host"].get(key, {})} for key, config in hosts.items()}
+        self.finished = all(self.is_over(name) for name in self.runs)
+
+    def is_over(self, name):
+        return self.runs[name].get("state") == "done"
+
+    def of_run(self, kind, name):
+        return [doc for doc in self.data[kind].values() if doc["run"] == name]
+
+    def project(self, name):
+        return self.runs[name].get("project") or "Overdrive"
 
     def seconds_since(self, when):
         return max(0, self.now - to_ms(when) / 1000)
@@ -262,7 +337,7 @@ class View:
         return f"{span(seconds)} ago" if seconds >= 60 else "just now"
 
     def tree(self):
-        if not self.data or not self.run:
+        if not self.runs:
             return node("main", "col", text("title", t("Overdrive", "title")),
                         node("nothing", "empty", icon="rocket", title="No run here yet", text="The board fills in as soon as the run starts."),
                         gap="lg")
@@ -270,40 +345,38 @@ class View:
                                                           for i, (id, label) in enumerate(TABS.items(), 1)])
         body = {"overview": self.overview, "models": self.models, "devices": self.devices, "log": self.log}[self.tab]()
         if self.tab == "overview":
-            body = [self.summary(), *body, self.landing_line()]
+            body = [self.summary(), *body]
         return node("main", "col", self.head(), self.notice(), tabs, *body, gap="lg")
-
-    def landing_line(self):
-        why = (self.run.get("landing") or {}).get("why")
-        return self.item("landing", ("merge", "muted"), [t(why, "muted")]) if why else None
 
     def head(self):
         working = sum(w.get("state") in WORKING for w in self.workers.values())
         label = t(f"{working} working", "muted")
         activity = node("busy", "spinner", style="dots", label=[label]) if working else text("still", label, wrap="none")
-        return node("head", "row",
-                    text("title", t(self.run.get("project") or "Overdrive", "title"), truncate="end", grow=1, basis=0),
-                    node("status", "row", *self.badges(), None if self.finished else activity, gap="sm", basis="content"), gap="md")
+        return node("head", "row", text("title", t("Overdrive", "title"), truncate="end", grow=1, basis=0),
+                    None if self.finished else activity, gap="md")
 
-    def badges(self):
-        if self.finished:
-            return [node("mode", "badge", text="Finished", tone="success")]
-        sleeping, wake = self.run.get("mode") == "sleep", self.run.get("wakeAt")
-        extra = {"paused": "Paused", "stopping": "Cleaning up"}.get(self.run.get("state"))
-        mode = node("mode", "badge", text="Sleep mode" if sleeping else "You decide", tone="pending" if sleeping else "info",
-                    title=f"until {clock(wake)}" if sleeping and wake else None)
-        return [node("state", "badge", text=extra, tone="warning") if extra else None, mode]
+    def badges(self, name):
+        run, id = self.runs[name], f"run:{name}"
+        if self.is_over(name):
+            return [node(f"{id}.mode", "badge", text="Finished", tone="success")]
+        sleeping, wake = run.get("mode") == "sleep", run.get("wakeAt")
+        extra = {"paused": "Paused", "stopping": "Cleaning up"}.get(run.get("state"))
+        mode = node(f"{id}.mode", "badge", text="Sleep mode", tone="pending", title=f"until {clock(wake)}" if wake else None) if sleeping else None
+        return [node(f"{id}.state", "badge", text=extra, tone="warning") if extra else None, mode]
 
     def notice(self):
-        words = "This run's data is gone. The board shows the last state it saw." if self.missing else self.silence()
-        return node("notice", "card", text("notice.text", t(words)), tone="warning") if words else None
+        problems = list(filter(None, map(self.out_of_date, self.runs)))
+        lines = [text(f"notice.{i}", t(words)) for i, words in enumerate(problems)]
+        return node("notice", "card", *lines, tone="warning") if lines else None
 
-    def silence(self):
-        reports = [to_ms(h["at"]) for h in self.hosts.values() if h.get("at")]
-        if self.finished or not reports or self.seconds_since(max(reports)) < DAEMON_QUIET_AFTER:
+    def out_of_date(self, name):
+        run = self.runs[name]
+        if run.get("missing"):
+            return f"The data of {self.project(name)} is gone. The board shows the last state it saw."
+        if self.is_over(name) or not run["heardAt"] or self.seconds_since(run["heardAt"]) < DAEMON_QUIET_AFTER:
             return None
-        quiet = span(self.seconds_since(max(reports)))
-        return f"No news for {quiet}, so this may be out of date. Any overdrive command starts the updates again."
+        quiet = span(self.seconds_since(run["heardAt"]))
+        return f"No news from {self.project(name)} for {quiet}, so it may be out of date. Any overdrive command starts the updates again."
 
     def summary(self):
         requests = [r for r in self.data["request"].values() if r.get("state") != "dropped"]
@@ -342,25 +415,131 @@ class View:
         return f"resets in {span(seconds)}" if seconds >= 60 else "resets now"
 
     def overview(self):
-        if self.finished:
-            tasks, team = self.finished_requests(), self.team()
-            if not tasks or not self.wide:
-                return [self.result(), *tasks, team]
-            halves = [node(id, "col", *half, grow=1, basis=0) for id, half in (("left", tasks), ("side", [team]))]
-            return [self.result(), node("wide", "row", *halves, gap="lg", align="start")]
         asked = [self.decision(d) for d in self.decisions("open")] + [self.advised(d) for d in self.decisions("advising")]
+        runs = [self.run_section(name) for name in sorted(self.runs, key=self.is_over)]
+        if self.finished:
+            return runs
         machines = node("machines", "col", text("machines.head", t("Machines", "title")), *map(self.machine_line, self.hosts), gap="md")
         if not self.wide:
-            return [*asked, self.team(), machines]
-        main = node("work", "col", *asked, self.team(), grow=1, basis=0, gap="lg")
+            return [*asked, *runs, machines]
+        main = node("work", "col", *asked, *runs, grow=1, basis=0, gap="lg")
         side = node("side", "col", machines, basis="content", min={"w": "40ch"}, max={"w": "40ch"})
         return [node("wide", "row", main, side, gap="lg", align="start")]
+
+    def run_section(self, name):
+        id, tasks = f"run:{name}", [r for r in self.of_run("request", name) if r.get("state") != "dropped"]
+        done = [r for r in tasks if r.get("state") == "done"]
+        head = node(f"{id}.head", "row", text(f"{id}.title", t(self.project(name), "title"), truncate="end", grow=1, basis=0),
+                    text(f"{id}.count", t(f"{len(done)} of {len(tasks)} done" if tasks else "no tasks yet", "muted"), wrap="none", basis="content"),
+                    *self.badges(name), gap="sm", align="center")
+        if self.is_over(name):
+            return node(id, "col", head, self.result(name), self.done_tasks(name, done), gap="md")
+        unfinished = [r for r in tasks if r.get("state") != "done"]
+        now = [r for r in unfinished if self.workers_for(r, LIVE)]
+        left = [r for r in unfinished if r not in now]
+        shown = {r["key"] for r in now}
+        extra = [w for w in self.of_run("worker", name) if w.get("state") in LIVE and w.get("role") != ORCHESTRATOR
+                 and not shown.intersection(self.task_keys(w))]
+        why = (self.runs[name].get("landing") or {}).get("why")
+        return node(id, "col", head, self.orchestrator_line(name),
+                    self.group(f"{id}.now", "Being worked on", [*self.tasks_in_work(now), *map(self.extra_work, extra)], "Nothing right now."),
+                    self.group(f"{id}.left", "What's left", [self.task_left(r) for r in left],
+                               "Nothing else is waiting." if now else "Nothing is waiting."),
+                    self.done_tasks(name, done),
+                    self.item(f"{id}.landing", ("merge", "muted"), [t(why, "muted")]) if why else None, gap="md")
+
+    def group(self, id, title, rows, when_empty):
+        how_many = [t(f"  {len(rows)}", "muted")] if rows else []
+        return node(id, "col", text(f"{id}.h", t(title, "strong"), *how_many), *(rows or [text(f"{id}.none", t(when_empty, "muted"))]), gap="md")
+
+    def task_keys(self, w):
+        return [f"{w['run']}/{id}" for id in w.get("requests") or []]
+
+    def workers_for(self, task, states):
+        return [w for w in self.of_run("worker", task["run"]) if task["key"] in self.task_keys(w) and w.get("state") in states]
+
+    def task_title(self, task):
+        """The title of the one worker that writes the task, because the owner's words can be very long."""
+        authors = [w for w in self.of_run("worker", task["run"]) if task["key"] in self.task_keys(w) and w.get("role", "worker") == "worker"]
+        return title_of(authors[0]) if len(authors) == 1 else (task.get("text") or "").strip().partition("\n")[0]
+
+    def tasks_in_work(self, tasks):
+        """Tasks that the same workers do right now share one entry."""
+        by_team = {}
+        for task in tasks:
+            team = self.workers_for(task, (*LIVE, "queued"))
+            busy = [w for w in team if w.get("state") != "idle"] or team
+            by_team.setdefault(tuple(w["key"] for w in busy), []).append(task)
+        return [self.entry(f"task:{shared[0]['key']}", list(map(self.task_title, shared)), [self.workers[key] for key in team])
+                for team, shared in by_team.items()]
+
+    def extra_work(self, w):
+        return self.entry(f"extra:{w['key']}", [title_of(w)], [w])
+
+    def entry(self, id, titles, team):
+        names = [text(f"{id}.n{i}", t(title), truncate="end") for i, title in enumerate(titles)]
+        return node(id, "col", *names, *[self.worker_line(id, w, titles) for w in team], gap="xs")
+
+    def worker_line(self, parent, w, titles):
+        id = f"{parent}.{w['name']}"
+        words, tone = self.part_in_task(w, titles)
+        first = node(f"{id}.1", "row", text(f"{id}.d", t(words, tone), truncate="end", grow=1, basis=0), self.worked_for(id, w),
+                     gap="sm", align="center")
+        lines = node(f"{id}.c", "col", first, text(f"{id}.m", *self.place_and_model(w), truncate="end"), grow=1, basis=0)
+        dot = "accent" if w.get("state") in WORKING else STATE_TONES.get(w.get("state"), "muted")
+        return node(id, "row", node(f"{id}.i", "avatar", icon=model_icon(w.get("model")), status="warning" if self.trouble(w) else dot,
+                                    title=capital(self.state_words(w))), lines, gap="md", align="start")
+
+    def part_in_task(self, w, titles):
+        words, tone = self.doing(w)
+        if title_of(w) in titles:
+            return words, tone
+        part = title_of(w)
+        if w.get("role") == "lander":
+            opens_pull_request = (self.runs[w["run"]].get("landing") or {}).get("mode") == "pr"
+            part = "Opening the pull request" if opens_pull_request else "Merging the finished work"
+        return (part, None) if w.get("state") == "running" and not self.trouble(w) else (f"{part}: {words[:1].lower()}{words[1:]}", tone)
+
+    def task_left(self, task):
+        id = f"task:{task['key']}"
+        why, tone = self.why_not_started(task)
+        return self.item(id, ("clock", "muted"), [t(self.task_title(task))], [t(why, tone)], truncate="end")
+
+    def why_not_started(self, task):
+        for w in reversed(self.workers_for(task, ("queued", "failed"))):
+            return self.doing(w)
+        return ("Not started yet" if task.get("state") == "open" else "Waiting for the orchestrator"), "muted"
+
+    def orchestrator_line(self, name):
+        w = self.workers.get(f"{name}/{ORCHESTRATOR}")
+        if not w:
+            return None
+        id = f"run:{name}.lead"
+        words, tone = self.doing(w)
+        if w.get("state") == "idle" and not self.memory(w):
+            return None
+        return text(id, t("Orchestrator: ", "muted"), t(words, tone or "muted"), *self.memory(w), truncate="end")
+
+    def done_tasks(self, name, tasks):
+        if not tasks:
+            return None
+        id = f"run:{name}.done"
+        newest_first = sorted(tasks, key=lambda r: to_ms(r.get("doneAt") or 0), reverse=True)
+        return node(id, "section", *map(self.done_task, newest_first), head=[t(f"{len(tasks)} finished", "muted")], collapsible=True, collapsed=True)
+
+    def done_task(self, task):
+        id = f"task:{task['key']}"
+        landed = [self.data["landed"][w["key"]] for w in self.workers_for(task, ("done",)) if w["key"] in self.data["landed"]]
+        badge = node(f"{id}.b", "badge", **self.landed_badge(landed[-1]), basis="content") if landed else None
+        return node(id, "row", node(f"{id}.i", "icon", name="check", tone="success", basis="content"),
+                    text(f"{id}.n", t(self.task_title(task)), truncate="end", grow=1, basis=0), badge, gap="sm", align="center",
+                    href=landed[-1].get("pr") if landed else None)
 
     def decisions(self, state):
         return [d for d in self.data["decision"].values() if d.get("state") == state]
 
     def decision(self, d):
-        id, options, pick = f"ask{d['id']}", d.get("options") or [], d.get("pick") or 0
+        id, options, pick = f"ask{d['key']}", d.get("options") or [], d.get("pick") or 0
         lines = [text(f"{id}.q", t(d.get("question", ""), "strong"))]
         recommended = [t("Recommended: ", "success"), t(sentence(options[pick - 1]) + " ")] if 0 < pick <= len(options) else []
         backing = " ".join(filter(None, [capital(sentence(d.get("why"))), self.advice(d)]))
@@ -371,12 +550,12 @@ class View:
             lines.append(text(f"{id}.or", t("Or: ", "muted"), t(sentence(" / ".join(others)))))
         if d.get("gate"):
             lines.append(text(f"{id}.gate", t(f"Only you can decide this: it {GATES.get(d['gate'], 'needs you')}.", "warning")))
-        return node(id, "card", *lines, tone="warning", icon="question", head=f"Decision {d['id'][1:]} for you",
+        return node(id, "card", *lines, tone="warning", icon="question", head=f"{self.project(d['run'])}: decision {d['id'][1:]} for you",
                     meta=f"asked {self.ago(d['at'])}" if d.get("at") else None)
 
     def advised(self, d):
-        id = f"ask{d['id']}"
-        return node(id, "card", text(f"{id}.q", t(d.get("question", ""))), icon="clock", head=f"Decision {d['id'][1:]}",
+        id = f"ask{d['key']}"
+        return node(id, "card", text(f"{id}.q", t(d.get("question", ""))), icon="clock", head=f"{self.project(d['run'])}: decision {d['id'][1:]}",
                     meta="Fable and Neon are looking at it")
 
     def advice(self, d):
@@ -391,41 +570,27 @@ class View:
             return f"Fable and Neon both say: {sentence(options[said['Neon'] - 1])}"
         return " ".join(f"{name} says: {sentence(options[choice - 1])}" for name, choice in said.items())
 
-    def result(self):
-        run, requests = self.run, self.data["request"].values()
+    def result(self, name):
+        run, requests, id = self.runs[name], self.of_run("request", name), f"run:{name}.result"
         done = sum(r.get("state") == "done" for r in requests)
         unfinished = [r for r in requests if r.get("state") in ("open", "working")]
         leftovers = run.get("leftovers") or []
-        still_there = sum(o.get("state") == "open" for o in self.data["owned"].values())
+        still_there = sum(o.get("state") == "open" for o in self.of_run("owned", name))
         rest = f", {len(unfinished)} not finished." if unfinished else ". Nothing is left open."
-        lines = [text("result.done", t(count(done, "task") + " done", "strong"), t(rest))]
-        lines += [text(f"result.{r['id']}", t("Not finished: ", "warning"), t(r.get("text", ""))) for r in unfinished]
-        lines += [text(f"result.left{i}", t("Left behind: ", "warning"), t(left)) for i, left in enumerate(leftovers)]
+        lines = [text(f"{id}.done", t(count(done, "task") + " done", "strong"), t(rest))]
+        lines += [text(f"{id}.{r['id']}", t("Not finished: ", "warning"), t(r.get("text", ""))) for r in unfinished]
+        lines += [text(f"{id}.left{i}", t("Left behind: ", "warning"), t(left)) for i, left in enumerate(leftovers)]
         if still_there and not leftovers:
-            lines.append(text("result.open", t("Left behind: ", "warning"), t(f"{count(still_there, 'item')} this run made")))
+            lines.append(text(f"{id}.open", t("Left behind: ", "warning"), t(f"{count(still_there, 'item')} this run made")))
         if not leftovers and not still_there:
-            lines.append(text("result.clean", t("Everything the run made has been removed.", "muted")))
+            lines.append(text(f"{id}.clean", t("Everything the run made has been removed.", "muted")))
         when = None
         if run.get("endedAt"):
             when = f"at {clock(run['endedAt'])}"
             if run.get("startedAt"):
                 when += f" after {span((to_ms(run['endedAt']) - to_ms(run['startedAt'])) / 1000)}"
-        return node("result", "card", *lines, tone="warning" if unfinished or leftovers or still_there else "success", icon="check",
+        return node(id, "card", *lines, tone="warning" if unfinished or leftovers or still_there else "success", icon="check",
                     head="The run is finished", meta=when)
-
-    def team(self):
-        orchestrator = self.workers.get(ORCHESTRATOR)
-        workers = [w for name, w in self.workers.items() if name != ORCHESTRATOR]
-        live = [w for w in workers if w.get("state") in LIVE]
-        waiting = [w for w in workers if w.get("state") not in LIVE and w.get("state") != "done"]
-        ended = sorted((w for w in workers if w.get("state") == "done"), key=lambda w: to_ms(w.get("endedAt") or 0), reverse=True)
-        recent, older = ended[:FINISHED_WORKERS_IN_TEAM], ended[FINISHED_WORKERS_IN_TEAM:]
-        rows = [self.worker(w) for w in [orchestrator, *live, *waiting, *recent] if w]
-        if older:
-            rows.append(node("older", "section", *map(self.worker, older), head=[t(f"{len(older)} more finished", "muted")],
-                             collapsible=True, collapsed=True))
-        rows = rows or [text("team.none", t("No worker has started yet.", "muted"))]
-        return node("team", "col", text("team.head", t("Workers", "title")), *rows, gap="lg")
 
     def trouble(self, w):
         if w.get("state") == "blocked":
@@ -437,7 +602,7 @@ class View:
 
     def state_words(self, w):
         state = w.get("state")
-        if state == "held" and self.run.get("state") == "paused":
+        if state == "held" and self.runs[w["run"]].get("state") == "paused":
             return "paused by you"
         if state == "idle" and w.get("role") == ORCHESTRATOR:
             return "waiting for news"
@@ -450,38 +615,25 @@ class View:
     def host_name(self, key):
         return self.hosts.get(key, {}).get("name", key)
 
-    def worker(self, w):
-        id, state, lead = f"w:{w.get('name')}", w.get("state"), w.get("role") == ORCHESTRATOR
-        landed = self.data["landed"].get(w.get("name")) if state == "done" else None
-        badge = self.landed_badge(landed) if landed else None
-        words, tone = self.doing(w)
-        first = node(f"{id}.1", "row", text(f"{id}.n", t("Orchestrator" if lead else title_of(w), "strong"), truncate="end", grow=1, basis=0),
-                     node(f"{id}.b", "badge", **badge, basis="content") if badge else None, self.worked_for(id, w), gap="sm", align="center")
-        lines = node(f"{id}.c", "col", first, text(f"{id}.d", t(words, tone), truncate="end") if words else None,
-                     text(f"{id}.m", *self.place_and_model(w), truncate="end"), gap="xs", grow=1, basis=0)
-        dot = "accent" if state in WORKING else STATE_TONES.get(state, "muted")
-        return node(id, "row", node(f"{id}.i", "avatar", icon=model_icon(w.get("model")), status="warning" if self.trouble(w) else dot,
-                                    title=capital(self.state_words(w))), lines, gap="md", align="start", href=landed.get("pr") if landed else None)
-
     def doing(self, w):
         state, trouble, tool = w.get("state"), self.trouble(w), w.get("tool") or {}
         if trouble:
             return capital(trouble), "warning"
         if state == "done":
             return (w.get("reportHead") or "").replace("`", ""), None
-        if state == "running" and tool.get("intent"):
+        if state == "running" and tool.get("intent") and not SHELL_CODE.search(tool["intent"]):
             is_path = tool["intent"].startswith(("/", "~/"))
             return f"{capital(tool.get('name') or 'open')} {os.path.basename(tool['intent'])}" if is_path else tool["intent"], None
         return capital(self.state_words(w)), {"failed": "error", "queued": "warning"}.get(state)
 
     def place_and_model(self, w):
-        context = w.get("context") or {}
-        share = (context.get("used") or 0) / context["limit"] if context.get("limit") and w.get("state") != "done" else 0
         facts = [self.host_name(w["host"]) if w.get("host") else None, model_label(w["model"]) if w.get("model") else None]
-        spans = [t(" · ".join(filter(None, facts)), "muted")]
-        if share >= 0.75:
-            spans.append(t(f" · memory {share:.0%} full", "warning"))
-        return spans
+        return [t(" · ".join(filter(None, facts)), "muted"), *self.memory(w)]
+
+    def memory(self, w):
+        context = w.get("context") or {}
+        share = (context.get("used") or 0) / context["limit"] if context.get("limit") else 0
+        return [t(f" · memory {share:.0%} full", "warning")] if share >= 0.75 else []
 
     def worked_for(self, id, w):
         start = w.get("queuedAt") if w.get("state") == "queued" else w.get("startedAt")
@@ -500,7 +652,7 @@ class View:
         return {"text": words, "tone": tone}
 
     def workers_on(self, key):
-        return [w for name, w in self.workers.items() if w.get("host") == key and w.get("state") in LIVE and name != ORCHESTRATOR]
+        return [w for w in self.workers.values() if w.get("host") == key and w.get("state") in LIVE and w.get("role") != ORCHESTRATOR]
 
     def machine_line(self, key):
         host, id = self.hosts[key], f"on:{key}"
@@ -554,7 +706,7 @@ class View:
                     labels=[f"CPU {oldest} ago", *[""] * (len(history) - 2), "now"], aria=f"CPU over the last {oldest}")
 
     def machine_worker(self, key, w):
-        id, trouble = f"{key}.w:{w.get('name')}", self.trouble(w)
+        id, trouble = f"{key}.w:{w['key']}", self.trouble(w)
         return node(id, "row", node(f"{id}.i", "icon", name=model_icon(w.get("model")), basis="content"),
                     text(f"{id}.n", t(title_of(w)), truncate="end", grow=1, basis=0),
                     text(f"{id}.s", t(trouble or self.state_words(w), "warning" if trouble else "muted"), wrap="none", basis="content"),
@@ -571,9 +723,9 @@ class View:
         parts = [count(kinds.count(kind), *OWNED_WORDS.get(kind, ("other thing",))) for kind in dict.fromkeys(kinds)]
         if not owned:
             return None
-        words = f"{', '.join(parts)} in use by this run, removed when their task ends" if kinds else "nothing left to remove"
+        words = f"{', '.join(parts)} in use, removed when their task ends" if kinds else "nothing left to remove"
         done = f" · {removed} removed" if removed else ""
-        kept = [text(f"kept{o['id']}", t("Kept: ", "warning"), t(o.get("note") or str(o.get("ref")), "muted"))
+        kept = [text(f"kept{o['key']}", t("Kept: ", "warning"), t(o.get("note") or str(o.get("ref")), "muted"))
                 for o in owned if o.get("state") == "kept"]
         return node("cleanup", "col", self.item("cleanup.now", ("trash", "muted"), [t("Cleanup", "strong")], [t(capital(words) + done, "muted")]), *kept, gap="xs")
 
@@ -585,7 +737,7 @@ class View:
         limits = self.provider_cards() or [text("limits.none", t("No reading yet.", "muted"))]
         layout = {"gap": "lg", "wrap": True, "align": "start"} if self.wide else {"gap": "lg"}
         return [text("limits.head", t("Limits", "title"), note), node("limits", "row" if self.wide else "col", *limits, **layout),
-                text("models.head", t("Models", "title"), t("  this run, all machines, at API prices", "muted")), self.model_list()]
+                text("models.head", t("Models", "title"), t("  active runs, all machines, at API prices", "muted")), self.model_list()]
 
     def provider_cards(self):
         return [self.provider_card(provider, items) for provider, items in self.limits_by_provider().items()]
@@ -648,7 +800,7 @@ class View:
     def model_list(self):
         models = sorted(self.data["model"].values(), key=lambda m: -(m.get("cost") or 0))
         if not models:
-            return node("models.none", "empty", variant="inline", icon="chart", text="No model has answered in this run yet.")
+            return node("models.none", "empty", variant="inline", icon="chart", text="No model has answered yet.")
         spent = sum(m.get("cost") or 0 for m in models)
         facts = [self.model_facts(m, spent) for m in models]
         return self.model_table(facts) if self.wide else node("models.list", "col", *map(self.model_block, facts), gap="lg")
@@ -712,7 +864,12 @@ class View:
             parts.append(node("health.older", "section", *self.health_rows("health.rest", older), head=[t(f"{len(older)} older", "muted")],
                               collapsible=True, collapsed=True))
         note = t(f"  {count(len(patterns), 'bad pattern')} to fix", "warning") if patterns else t("  no bad patterns open", "muted")
-        return node("health", "col", text("health.head", t("Code health", "title"), note), *parts, *map(self.pattern, patterns), gap="md")
+        return node("health", "col", text("health.head", t("Code health", "title"), note), *parts, self.pattern_list(patterns), gap="md")
+
+    def pattern_list(self, patterns):
+        if not patterns:
+            return None
+        return node("patterns", "section", *map(self.pattern, patterns), head=[t(count(len(patterns), "bad pattern"), "muted")], collapsible=True, collapsed=True)
 
     def health_checks(self, name):
         gate, verdict, live = (self.data[kind].get(name) for kind in ("gate", "verdict", "live"))
@@ -752,7 +909,7 @@ class View:
             return [self.health_block(name, words) for name, words in checks]
         cols = [{"id": id, "head": head, "grow": 1, "priority": priority} for id, head, priority in
                 (("work", "Work", 9), ("code", "Code", 8), ("tests", "Tests", 7), ("quality", "Quality", 6), ("live", "Live", 5))]
-        rows = [{"id": name, "cells": {"work": [t(self.who(name), "strong")],
+        rows = [{"id": name, "cells": {"work": [t(title_of(self.workers.get(name) or {"name": name.partition("/")[2]}), "strong")],
                                        **{col["id"]: {"text": capital(words), "dot": tone} for col, (words, tone) in zip(cols[1:], checked)}}}
                 for name, checked in checks]
         return [node(id, "table", cols=cols, rows=rows)]
@@ -763,25 +920,29 @@ class View:
                       text(f"{id}.{label}.t", t(label, "muted" if tone == "muted" else None), wrap="none", basis="content"),
                       gap="xs", align="center", basis="content", title=capital(words)) for label, (words, tone) in zip(CHECK_NAMES, checked)]
         problems = [words for words, tone in checked if tone == "warning"]
-        return node(id, "col", text(f"{id}.n", t(self.who(name), "strong"), lines=2), node(f"{id}.c", "row", *marks, gap="lg", wrap=True),
+        return node(id, "col", text(f"{id}.n", t(title_of(self.workers.get(name) or {"name": name.partition("/")[2]}), "strong"), lines=2), node(f"{id}.c", "row", *marks, gap="lg", wrap=True),
                     text(f"{id}.p", t(capital(", ".join(problems)), "warning")) if problems else None, gap="xs")
 
     def pattern(self, p):
-        id = f"pattern{p['id']}"
+        id = f"pattern{p['key']}"
         return node(id, "card", text(f"{id}.where", t(p.get("where", ""), "path"), truncate="middle"), text(f"{id}.why", t(capital(sentence(p.get("why"))), "muted")),
                     text(f"{id}.fix", t("Fix: ", "strong"), t(sentence(p["fix"]))) if p.get("fix") else None,
-                    icon="bug", head=p.get("name", ""), collapsible=True, collapsed=True)
+                    icon="bug", head=p.get("name", ""), meta=self.project(p["run"]) if len(self.runs) > 1 else None, collapsible=True, collapsed=True)
 
     def event_rows(self):
         rows, day = [], None
         for event in reversed([e for e in self.data["events"] if e["type"] not in EVENTS_THAT_SAY_NOTHING_NEW]):
-            id, when = f"e{event['seq']}", datetime.datetime.fromtimestamp(to_ms(event["ts"]) / 1000)
+            id, when = f"e{event['run']}/{event['seq']}", datetime.datetime.fromtimestamp(to_ms(event["ts"]) / 1000)
             if day and when.date() != day:
-                rows.append(node(f"before{event['seq']}", "rule", label=[t(when.strftime("%A, %d %B"), "muted")]))
+                rows.append(node(f"before.{id}", "rule", label=[t(when.strftime("%A, %d %B"), "muted")]))
             day = when.date()
             icon, tone = EVENT_ICONS.get(event["type"], PLAIN_EVENT_ICON)
-            about, words = self.about_whom(COMMIT.sub("", event["text"]))
-            lines = [text(f"{id}.w", t(about, "strong"), truncate="end") if about else None, text(f"{id}.x", t(words, "muted" if about else None), lines=2)]
+            about, words = self.about_whom(COMMIT.sub("", event["text"]), event["run"])
+            project = [t(self.project(event["run"]), "muted")] if len(self.runs) > 1 else []
+            named = [t(about, "strong")] if about else []
+            between = [t(" · ", "muted")] if about and project else []
+            who = [*named, *between, *project]
+            lines = [text(f"{id}.w", *who, truncate="end") if who else None, text(f"{id}.x", t(words, "muted" if about else None), lines=2)]
             rows.append(node(id, "row", node(f"{id}.i", "icon", name=icon, tone=tone, basis="content"), node(f"{id}.c", "col", *lines, grow=1, basis=0),
                              text(f"{id}.t", t(f"{when:%H:%M}", "muted mono"), basis="content", wrap="none"), gap="sm", align="start"))
         unfolded = UNFOLDED_EVENTS_WIDE if self.wide else UNFOLDED_EVENTS_NARROW
@@ -790,27 +951,18 @@ class View:
             rows = [*rows[:unfolded], older]
         return rows or [text("news.none", t("Nothing yet.", "muted"))]
 
-    def about_whom(self, words):
-        titles = [title_of(w) for w in self.workers.values() if words.startswith(title_of(w) + " ")]
+    def about_whom(self, words, run):
+        titles = [title_of(w) for w in self.of_run("worker", run) if words.startswith(title_of(w) + " ")]
         if not titles:
             return None, words
         title = max(titles, key=len)
         return title, capital(words[len(title) + 1:])
 
-    def who(self, who):
-        if not who:
-            return None
-        if who in self.data["decision"]:
-            return f"decision {who[1:]}"
-        if who in self.workers and who != ORCHESTRATOR:
-            return title_of(self.workers[who])
-        return self.host_name(who)
-
     def night_decisions(self):
         made = [d for d in self.data["decision"].values() if d.get("answeredBy") == "overdrive"]
         if not made:
             return []
-        rows = [self.item(f"night{d['id']}", ("moon", "info"), [t(d.get("question", ""))],
+        rows = [self.item(f"night{d['key']}", ("moon", "info"), [t(d.get("question", ""))],
                           [t(sentence(d.get("answer")), "strong"), t(f" {capital(sentence(d.get('reason')))}", "muted")]) for d in reversed(made)]
         return [node("night", "col", text("night.head", t("Decided while you slept", "title"), t(f"  {len(made)}", "muted")), *rows, gap="md")]
 
@@ -819,13 +971,13 @@ class View:
         done.sort(key=lambda r: to_ms(r.get("doneAt") or 0), reverse=True)
         if not done:
             return []
-        rows = [self.item(f"done{r['id']}", ("check", "success"), [t(r.get("text", ""))], [t(r["proof"], "muted")] if r.get("proof") else None)
+        rows = [self.item(f"done{r['key']}", ("check", "success"), [t(self.task_title(r))], [t(r["proof"], "muted")] if r.get("proof") else None, lines=2)
                 for r in done]
         return [node("requests", "col", text("requests.head", t("Finished tasks", "title"), t(f"  {len(done)}", "muted")), *rows, gap="md")]
 
-    def item(self, id, icon, first_line, second_line=None):
+    def item(self, id, icon, first_line, second_line=None, **props):
         return node(id, "row", node(f"{id}.i", "icon", name=icon[0], tone=icon[1], basis="content"),
-                    node(f"{id}.c", "col", text(f"{id}.1", *first_line), text(f"{id}.2", *second_line) if second_line else None, grow=1, basis=0),
+                    node(f"{id}.c", "col", text(f"{id}.1", *first_line, **props), text(f"{id}.2", *second_line, **props) if second_line else None, grow=1, basis=0),
                     gap="sm", align="start")
 
 
@@ -880,18 +1032,19 @@ class Board:
         self.shown, self.frames_sent, self.frames_drawn, self.frames_in_flight = None, 0, 0, 2
         self.visible, self.in_tern, self.next_draw, self.scroll_to_top = True, False, 0, False
         self.last_full_resend = 0
-        self.saw_it_running = not self.run_has_ended()
+        self.saw_it_running = not self.every_run_has_ended()
 
-    def run_has_ended(self):
-        return bool(self.source.data) and self.source.data["run"].get("state") == "done"
+    def every_run_has_ended(self):
+        runs = self.source.data["runs"].values()
+        return bool(runs) and all(run.get("state") == "done" for run in runs)
 
     def look(self):
         if self.source.found_news():
             self.draw_soon()
-        self.saw_it_running = self.saw_it_running or not self.run_has_ended()
+        self.saw_it_running = self.saw_it_running or not self.every_run_has_ended()
 
     def is_finished(self):
-        return self.saw_it_running and self.run_has_ended()
+        return self.saw_it_running and self.every_run_has_ended()
 
     def draw_soon(self):
         self.next_draw = 0
@@ -936,7 +1089,7 @@ class Board:
         if now < self.next_draw or not self.visible or tern_is_busy:
             return
         self.next_draw = now + SECONDS_BETWEEN_TEXT_REFRESHES
-        tree = View(self.source.data, self.hosts, self.tab, self.cols, now, self.source.missing).tree()
+        tree = View(self.source.data, self.hosts, self.tab, self.cols, now).tree()
         ops = self.ops_towards(tree)
         if self.scroll_to_top:
             ops.append(["scroll", "main", "start"])
@@ -1010,6 +1163,20 @@ def record(path, source, hosts, tab, cols):
     with open(path, "w", encoding="utf-8") as f:
         for verb, body in messages:
             f.write(encode({"t": 0, "dir": "out", "verb": verb, "params": {}, "body": body}) + "\n")
+
+
+def fill_second_demo(store):
+    now = datetime.datetime.now().astimezone()
+    store.put("run", "run", {"run": "penny-1227-1900", "project": "Penny bug fixes", "mode": "you", "state": "active", "startedAt": now_iso()})
+    for id, words, state in (("R1", "Save the right price when a time follows it", "working"), ("R2", "Rename the export button", "open"),
+                             ("R3", "Correct the microphone text", "done")):
+        store.put("request", id, {"id": id, "text": words, "state": state, "at": now_iso()})
+    store.put("worker", ORCHESTRATOR, {"name": ORCHESTRATOR, "title": "Orchestrator", "role": ORCHESTRATOR, "state": "idle", "model": f"{OPUS}:high"})
+    store.put("worker", "price", {"name": "price", "title": "Save the right price", "role": "worker", "state": "running", "model": f"{OPUS}:medium",
+                                  "host": "air", "requests": ["R1"], "startedAt": now_iso(), "lastActivity": now_iso(),
+                                  "tool": {"name": "bash", "intent": "Running the parser tests", "at": now_iso()}})
+    store.put("host", "air", {"key": "air", "name": "This Mac", "online": True, "cpu": 0.4, "ram": 0.71, "disk": 0.62, "at": (now - datetime.timedelta(seconds=5)).isoformat()})
+    store.event("worker_started", "price", "Save the right price started on This Mac")
 
 
 def fill_demo(store):
@@ -1135,8 +1302,8 @@ def fill_demo(store):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="board.py", description="Shows one overdrive run in a Tern pane. Keys: 1-4 switch tabs, q closes.")
-    parser.add_argument("--run", help="the run to show (default: the active one)")
+    parser = argparse.ArgumentParser(prog="board.py", description="Shows all active overdrive runs in a Tern pane. Keys: 1-4 switch tabs, q closes.")
+    parser.add_argument("--run", help="show only this run, also after it has ended")
     parser.add_argument("--tab", choices=list(TABS), default="overview", help="the tab to open with")
     parser.add_argument("--record", metavar="FILE", help="write a replay for `tern shot` (surface-play FILE) and exit")
     parser.add_argument("--cols", type=int, default=140, help="the width to record for, in columns (a phone has 53)")
@@ -1144,17 +1311,15 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="overdrive-demo-") as folder:
         if args.demo:
-            path = os.path.join(folder, "state.db")
-            fill_demo(Store(path))
-        else:
-            may_start_later = args.run and not args.record
-            path = os.path.join(run_dir(args.run if may_start_later else find_run(args.run)), "state.db")
-        source, hosts = Source(path), load_hosts()
-        source.found_news()
+            for name, fill in (("shecrafts", fill_demo), ("penny", fill_second_demo)):
+                os.mkdir(os.path.join(folder, name))
+                fill(Store(os.path.join(folder, name, "state.db")))
+        runs, hosts = Runs(folder if args.demo else RUNS, args.run), load_hosts()
+        runs.found_news()
         if args.record:
-            record(args.record, source, hosts, args.tab, args.cols)
+            record(args.record, runs, hosts, args.tab, args.cols)
         else:
-            live(source, hosts, args.tab)
+            live(runs, hosts, args.tab)
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliv
 TASK_STARTS_HERE = "<!-- overdrive: the task starts here -->"
 CHECK_TIMEOUT = 120
 CHECK_RUN_SO_THE_DAEMONS_NODE_LIVES_ON = "check"
-WIDE_PANE = 150
+BOARD_SESSION = "Overdrive"
 LISTED_COMMITS = 5
 
 
@@ -181,67 +181,51 @@ def focused_block(blocks):
     return next((b["id"] for s, t, b in blocks if s["shown"] and t["shown"] and b["focused"]), None)
 
 
-def board_launch(run):
-    return ["--json", "--cwd", run["cwd"], "--",
-            sys.executable, os.path.join(SKILL, "lib", "board.py"), "--run", run["run"]]
+def shared_board(blocks):
+    """The pane with the board of all runs; a board with --run shows only one run."""
+    def is_it(block):
+        words = " ".join(block.get("args") or [])
+        return "overdrive/lib/board.py" in words and "--run" not in words and block.get("exited") is None
+    return next((b["id"] for _, _, b in blocks if is_it(b)), None)
 
 
-def move_to_session(block, session, show):
-    view = [] if show else ["--no-focus"]
-    tern("park", block)
-    try:
-        tern("unpark", block, session, *view)
-    except TernError:
+def new_tab(session, blocks, *launch):
+    place = "tab" if any(s["name"] == session for s, _, _ in blocks) else "session"
+    return tern("new", place, session, "--json", *launch)["block"]
+
+
+def open_board():
+    blocks = tern_blocks()
+    board = shared_board(blocks)
+    if not board:
+        board = new_tab(BOARD_SESSION, blocks, "--cwd", SKILL, "--", sys.executable, os.path.join(SKILL, "lib", "board.py"))
         with contextlib.suppress(TernError):
-            tern("unpark", block, *view)
-        raise
+            tern("rename", board, "Board")
+    return board
 
 
-def open_run_session(run):
-    """Gives the run a Tern session with its name: MAIN first, then the board. Workers join it later."""
+def move_main(run):
+    """Gives the run a Tern session with its name and moves MAIN there. The other sessions of the run join it later."""
     pane, name = run["mainPane"], run["project"]
     blocks = tern_blocks()
-    own = next(((s, b) for s, _, b in blocks if b["id"] == pane), None)
-    if not own:
+    home = next((s["name"] for s, _, b in blocks if b["id"] == pane), None)
+    if not home:
         raise TernError("your Tern pane was not found")
-    session, block = own
-    if session["name"] == name:
-        return f"The board is {open_board(run)}."
-    place = "tab" if any(s["name"] == name for s, _, _ in blocks) else "session"
-    board = tern("new", place, name, *board_launch(run))["block"]
-    with contextlib.suppress(TernError):
-        tern("rename", board, f"Board: {name}")
+    if home == name:
+        return
+    view = [] if focused_block(blocks) == pane else ["--no-focus"]
+    makes_the_session = None if any(s["name"] == name for s, _, _ in blocks) else new_tab(name, blocks, "--", "sleep", "60")
+    tern("park", pane)
     try:
-        move_to_session(pane, name, show=focused_block(blocks) == pane)
-        if (block.get("cols") or 0) >= WIDE_PANE:
-            tern("move", board, "right-of", pane)
-        else:
-            move_to_session(board, name, show=False)
-    except TernError as e:
-        return f"The board is in the Tern session {name}, but Tern did not arrange the tabs as planned ({e})."
-    return f"This conversation and the board are now in their own Tern session, {name}."
-
-
-def open_board(run, as_tab=False):
-    pane = int(os.environ.get("TERN_PANE") or run["mainPane"])
-    blocks = tern_blocks()
-    own = next(((s, b) for s, _, b in blocks if b["id"] == pane), None)
-    if not own:
-        raise TernError("your Tern pane was not found")
-    session, block = own
-    owners_view = focused_block(blocks)
-    launch = board_launch(run)
-    beside = not as_tab and (block.get("cols") or 0) >= WIDE_PANE
-    if beside:
-        board = tern("split", pane, "right", *launch)["block"]
-    else:
-        board = tern("new", "tab", session["name"], *launch)["block"]
+        tern("unpark", pane, name, *view)
+    except TernError:
         with contextlib.suppress(TernError):
-            tern("rename", board, f"Board: {run['project']}")
-    with contextlib.suppress(TernError):
-        if owners_view and focused_block(tern_blocks()) == board:
-            tern("focus", owners_view)
-    return "beside this pane" if beside else "in its own tab"
+            tern("unpark", pane, *view)
+        raise
+    finally:
+        if makes_the_session:
+            with contextlib.suppress(TernError):
+                tern("close", makes_the_session)
 
 
 def parse_tasks(text):
@@ -364,9 +348,15 @@ def cmd_up(args):
     if changed:
         print(f"Note: {repo} has uncommitted changes in {len(changed.splitlines())} files; workers do not see them.")
     try:
-        print(open_run_session(run))
+        move_main(run)
+        print(f"This conversation is now in its own Tern session, {project}.")
     except TernError as e:
-        print(f"The board did not open ({e}); try `overdrive board --run {run_id}`.")
+        print(f"This conversation stays where it is, because Tern did not move it ({e}).")
+    try:
+        open_board()
+        print(f"The board of all runs is in the Tern session {BOARD_SESSION}.")
+    except TernError as e:
+        print(f"The board did not open ({e}); try `overdrive board`.")
     with contextlib.suppress(TernError):
         tern("rename", pane, f"MAIN: {project}")
     if not ensure_daemon(run_id):
@@ -561,11 +551,22 @@ def cmd_deny(args, store, run):
     print(f"The gate {args.gate} is closed: work that {GATES[args.gate]} waits for you.")
 
 
-def cmd_board(args, store, run):
+def cmd_board(args):
+    run = open_store(find_run(args.run)).get("run", "run") if args.run else None
+    for name in active_runs():
+        if not ensure_daemon(name):
+            print(f"overdrive: {daemon_problem(name)}", file=sys.stderr)
     try:
-        print(f"The board is {open_board(run, args.tab)}.")
+        if run and run["state"] == "done":
+            blocks = tern_blocks()
+            board = new_tab(BOARD_SESSION, blocks, "--cwd", run["cwd"], "--", sys.executable, os.path.join(SKILL, "lib", "board.py"), "--run", run["run"])
+            tern("rename", board, f"Board: {run['project']}")
+        else:
+            board = open_board()
+        tern("focus", board)
     except TernError as e:
         die(f"Tern did not open the board ({e}); check that Tern runs and try again")
+    print(f"The board is in the Tern session {BOARD_SESSION}.")
 
 
 def print_unread_feed(store):
@@ -1372,8 +1373,7 @@ def build_parser():
     p = command("deny", cmd_deny, "close a gate again")
     p.add_argument("gate", choices=list(GATES))
     command("down", cmd_down, "end the run, wait for the cleanup and show what was kept")
-    p = command("board", cmd_board, "open the board again")
-    p.add_argument("--tab", action="store_true", help="in its own tab, also when there is room beside this pane")
+    command("board", cmd_board, "show the board of all runs")
 
     p = command("start", cmd_start, "queue a new worker")
     p.add_argument("name", help="small letters, digits and dashes")
@@ -1474,7 +1474,7 @@ def refuse_role(command):
 
 
 def run_command(args):
-    if args.command == "up" or args.command in WORKER_COMMANDS:
+    if args.command in ("up", "board") or args.command in WORKER_COMMANDS:
         return args.fn(args)
     run_id = newest_run() if args.command == "catchup" and not args.run else find_run(args.run)
     store = open_store(run_id)

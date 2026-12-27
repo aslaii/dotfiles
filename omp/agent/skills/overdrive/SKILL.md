@@ -31,7 +31,7 @@ The command is `~/dotfiles/omp/agent/skills/overdrive/bin/overdrive`, written as
 
    If `up` refuses because the start has commits that are not on the target branch, show him the list and ask: leave them out with the `--base` it names, or keep them with `--landing local` or `--landing pr`. Do not choose for him.
 3. Start the feed as a supervised service with the bash tool: `name: "overdrive-feed"`, `command: "overdrive feed"`, `notify: "^OVERDRIVE"`. It wakes you when something needs the owner.
-4. Tell him in a few sentences that it runs, how many requests it took, that this conversation, the board and all sessions of the run are in a Tern session with the name of the run, and how finished work lands. Then end your turn. Do not poll.
+4. Tell him in a few sentences that it runs, how many requests it took, that this conversation and all sessions of the run are in a Tern session with the name of the run, that one board in the session "Overdrive" shows all runs, and how finished work lands. Then end your turn. Do not poll.
 
 Is a run for this project already going? Then add the tasks to it with `overdrive ask`.
 
@@ -64,7 +64,7 @@ It prints a number such as R4. Tell him that number. Do not shorten, improve or 
 - **A decision with a gate:** a gate is something only he may approve: `production`, `money`, `people`, `delete` or `push`. Say plainly what will happen if he says yes. After a clear yes, run `overdrive answer D7 "yes" --approve`, which answers and opens the gate in one step. Without a clear yes, answer without `--approve`, and the gate stays closed. An open gate counts for the whole run, so run `overdrive deny GATE` once the step is done, unless he wants it open.
 - **Anything else:** tell him in one or two plain sentences. Several lines at once become one message.
 
-Questions about the run: `overdrive status` for now, `overdrive report` for the whole run, `overdrive board` to open the board again.
+Questions about the run: `overdrive status` for now, `overdrive report` for the whole run, `overdrive board` to show the board of all runs.
 
 ## "Catch me up"
 

@@ -143,7 +143,9 @@ class RunTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="overdrive-board-run-")
         self.addCleanup(folder.cleanup)
-        self.path = os.path.join(folder.name, "state.db")
+        self.folder = folder.name
+        os.mkdir(os.path.join(self.folder, "r"))
+        self.path = os.path.join(self.folder, "r", "state.db")
 
     def store(self, path=None):
         store = Store(path or self.path)
@@ -156,7 +158,7 @@ class RunTest(unittest.TestCase):
         return store
 
     def view(self, store, tab="overview", cols=140):
-        return board.View(board.snapshot(store), HOSTS, tab, cols)
+        return board.View(board.merge({"r": board.snapshot(store)}), HOSTS, tab, cols)
 
     def tree(self, store, tab="overview", cols=140):
         return self.view(store, tab, cols).tree()
@@ -192,8 +194,10 @@ class TreeTest(RunTest):
                 shown = words_in(tree)
                 self.assertIn("The run is finished", shown)
                 self.assertIn("Not finished: ", shown)
-                self.assertIn("Exported 212 orders, totals match.", shown)
+                self.assertIn("Export orders", shown)
                 self.assertNotIn("Everything the run made has been removed", shown)
+            if tab == "log":
+                self.assertIn("Exported 212 orders, totals match.", words_in(tree))
 
     def test_docs_with_few_fields(self):
         store = self.store()
@@ -251,9 +255,9 @@ class TreeTest(RunTest):
 
     def test_checks_of_an_older_version_do_not_count(self):
         store = self.demo()
-        self.assertEqual([tone for _, tone in self.view(store).health_checks("export-orders")], ["success"] * 4)
+        self.assertEqual([tone for _, tone in self.view(store).health_checks("r/export-orders")], ["success"] * 4)
         store.update("worker", "export-orders", head="newer")
-        self.assertNotIn("success", [tone for _, tone in self.view(store).health_checks("export-orders")])
+        self.assertNotIn("success", [tone for _, tone in self.view(store).health_checks("r/export-orders")])
 
     def test_the_log_leads_with_the_task_and_leaves_out_noise(self):
         store = self.store()
@@ -264,7 +268,7 @@ class TreeTest(RunTest):
         shown = words_in(self.tree(store, "log"))
         self.assertIn("Was used live by b", shown)
         self.assertNotIn("ended a turn", shown)
-        self.assertEqual(self.view(store).about_whom("Searching is slow"), (None, "Searching is slow"))
+        self.assertEqual(self.view(store).about_whom("Searching is slow", "r"), (None, "Searching is slow"))
 
     def test_moving_between_real_trees(self):
         store = self.demo()
@@ -277,10 +281,79 @@ class TreeTest(RunTest):
             self.assertEqual(document.root, new)
 
     def test_a_quiet_store_sends_nothing(self):
-        data, now = board.snapshot(self.demo()), 1800000000
+        data, now = board.merge({"r": board.snapshot(self.demo())}), 1800000000
         for tab in board.TABS:
             old, new = (board.View(data, HOSTS, tab, 140, now).tree() for _ in range(2))
             self.assertEqual(diff(old, new), [])
+
+
+class SeveralRunsTest(RunTest):
+    def second_run(self, name="second"):
+        os.mkdir(os.path.join(self.folder, name))
+        store = self.store(os.path.join(self.folder, name, "state.db"))
+        board.fill_second_demo(store)
+        return store
+
+    def runs(self, **options):
+        runs = board.Runs(self.folder, **options)
+        self.addCleanup(runs.close)
+        runs.found_news()
+        return runs
+
+    def test_one_board_shows_all_runs_and_their_machines_once(self):
+        self.demo()
+        self.second_run()
+        data = self.runs().data
+        for tab in board.TABS:
+            for cols in WIDTHS:
+                tree = board.View(data, HOSTS, tab, cols).tree()
+                self.assertEqual(len(ids_of(tree)), len(set(ids_of(tree))))
+        shown = words_in(board.View(data, HOSTS).tree())
+        for words in ("SheCrafts", "Penny bug fixes", "10 of 17 done", "Being worked on", "What's left", "Rename the export button"):
+            self.assertIn(words, shown)
+        self.assertEqual(ids_of(board.View(data, HOSTS).tree()).count("on:laptop"), 1)
+        self.assertEqual(shown.count("Machines"), 1)
+
+    def test_tasks_are_sorted_by_what_happens_with_them(self):
+        store = self.second_run()
+        view = board.View(board.merge({"p": board.snapshot(store)}), HOSTS)
+        parts = {part["id"]: words_in(part) for part in view.run_section("p")["c"]}
+        self.assertIn("Running the parser tests", parts["run:p.now"])
+        self.assertIn("Not started yet", parts["run:p.left"])
+        self.assertIn("Correct the microphone text", parts["run:p.done"])
+
+    def test_one_worker_on_two_tasks_is_shown_once(self):
+        store = self.second_run()
+        store.update("request", "R2", state="working")
+        store.put("worker", "judge", {"name": "judge", "title": "Judge both", "role": "quality", "state": "running", "requests": ["R1", "R2"]})
+        store.update("worker", "price", state="idle")
+        shown = words_in(board.View(board.merge({"p": board.snapshot(store)}), HOSTS).tree())
+        self.assertEqual(shown.count("Judge both"), 1)
+
+    def test_shell_code_is_not_shown_as_progress(self):
+        store = self.second_run()
+        store.update("worker", "price", tool={"name": "bash", "intent": "cd $TMPDIR; make"})
+        self.assertNotIn("TMPDIR", words_in(board.View(board.merge({"p": board.snapshot(store)}), HOSTS).tree()))
+
+    def test_the_newest_reading_of_a_machine_wins_and_model_use_adds_up(self):
+        old, new = self.demo(), self.second_run()
+        new.put("host", "air", {"key": "air", "online": True, "cpu": 0.99, "at": "2099-01-01T00:00:00+00:00"})
+        for store in (old, new):
+            store.put("model", "m", {"model": "m", "requests": 2, "cost": 1.5})
+        data = self.runs().data
+        self.assertEqual(data["host"]["air"]["cpu"], 0.99)
+        self.assertEqual(data["model"]["m"], {"model": "m", "requests": 4, "cost": 3.0})
+
+    def test_a_new_run_joins_an_open_board_and_an_old_one_stays_out(self):
+        self.demo()
+        self.second_run("over").update("run", "run", state="done")
+        runs = self.runs()
+        self.assertEqual(list(runs.data["runs"]), ["r"])
+        self.assertFalse(runs.found_news())
+        self.second_run()
+        self.assertTrue(runs.found_news())
+        self.assertEqual(sorted(runs.data["runs"]), ["r", "second"])
+        self.assertEqual(list(self.runs(only="over").data["runs"]), ["over"])
 
 
 class SourceTest(RunTest):
@@ -315,7 +388,7 @@ class LiveBoardTest(RunTest):
         super().setUp()
         self.run_store = self.demo()
         self.sent = []
-        source = board.Source(self.path)
+        source = board.Runs(self.folder)
         self.addCleanup(source.close)
         source.found_news()
         self.board = board.Board(source, HOSTS, "overview", 140, lambda verb, body: self.sent.append(body))
@@ -357,7 +430,12 @@ class LiveBoardTest(RunTest):
         self.board.look()
         self.assertTrue(self.board.is_finished())
 
-        opened_later = board.Board(self.board.source, HOSTS, "overview", 140, self.board.send)
+    def test_a_board_of_a_finished_run_stays_open(self):
+        self.run_store.update("run", "run", state="done")
+        runs = board.Runs(self.folder, "r")
+        self.addCleanup(runs.close)
+        runs.found_news()
+        opened_later = board.Board(runs, HOSTS, "overview", 140, self.board.send)
         opened_later.look()
         self.assertFalse(opened_later.is_finished())
 
@@ -392,7 +470,7 @@ class WireTest(RunTest):
 
     def test_replay_is_valid(self):
         self.demo()
-        source = board.Source(self.path)
+        source = board.Runs(self.folder)
         self.addCleanup(source.close)
         source.found_news()
         replay = self.path + ".jsonl"
