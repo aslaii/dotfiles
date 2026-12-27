@@ -351,6 +351,12 @@ class LaunchTest(InProcess):
                                   env={**os.environ, **env, "HOME": home})
             self.assertEqual(done.returncode == 0, not on_owners_mac, done.stderr)
 
+    def test_a_worker_gets_the_tools_of_its_machine(self):
+        m = {"env": {"ANDROID_HOME": "/sdk"}, "path": ["/sdk/emulator"]}
+        env = self.node.worker_env(m, {"model": "m"}, "w", self.node.entry("w"), "Login")
+        self.assertEqual(env["ANDROID_HOME"], "/sdk")
+        self.assertEqual(env["PATH"].split(":")[:2], [f"{C.SKILL}/bin", "/sdk/emulator"])
+
     def setUp(self):
         super().setUp()
         self.enter(mock.patch.dict(os.environ, SHELL="/bin/sh", OD_TERN="/nonexistent/tern"))
@@ -470,6 +476,35 @@ class FolderTest(InProcess):
         self.assertIn(f"folder {folder}", self.clean()["removed"])
         self.assertFalse(os.path.exists(folder))
         self.assertEqual(git(repo, "rev-parse", branch), head)
+
+    def test_twig_makes_the_worktree_and_git_steps_in_when_it_fails(self):
+        repo, tools = self.make_repo(), os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        twig, used = os.path.join(tools, "git-twig"), os.path.join(tools, "used")
+        for name, ending in (("shared", f'shift; [ -d "$(dirname "$3")" ] && git worktree add "$@" && echo made >> {used}'), ("copied", 'git branch "$3"; exit 1')):
+            with open(twig, "w") as f:
+                f.write(f"#!/bin/sh\necho {name} >> {used}\n{ending}\n")
+            os.chmod(twig, 0o755)
+            with mock.patch.object(N, "login_path", return_value=f"{tools}:{os.environ['PATH']}"):
+                folder = self.make_worktree(repo, name)
+            self.assertEqual(git(folder, "branch", "--show-current"), f"od/{self.run_id}/{name}")
+            self.assertEqual(git(folder, "status", "--porcelain"), "")
+        with open(used) as f:
+            self.assertEqual(f.read().split(), ["shared", "made", "copied"])
+
+    def test_twig_starts_from_another_worktree_when_the_repo_is_bare(self):
+        bare, tools = os.path.join(self.tmp, "bare.git"), os.path.join(self.tmp, "tools")
+        git(self.make_repo(), "clone", "--quiet", "--bare", ".", bare)
+        os.makedirs(tools)
+        twig = os.path.join(tools, "git-twig")
+        with open(twig, "w") as f:
+            f.write('#!/bin/sh\ngit rev-parse --show-toplevel >> "$0.used" || exit 1\nshift\nexec git worktree add "$@"\n')
+        os.chmod(twig, 0o755)
+        with mock.patch.object(N, "login_path", return_value=f"{tools}:{os.environ['PATH']}"):
+            first = self.make_worktree(bare, "first")
+            self.make_worktree(bare, "second")
+        with open(f"{twig}.used") as f:
+            self.assertEqual(f.read().split(), [first])
 
     def test_a_worktree_without_new_commits_is_removed_uncollected(self):
         folder = self.make_worktree(self.make_repo())

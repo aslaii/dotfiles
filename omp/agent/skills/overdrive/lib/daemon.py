@@ -1137,7 +1137,8 @@ class Daemon:
             with contextlib.suppress(OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 session = tern_session_of(run["mainPane"]) or session
         reply = node.request("launch", timeout=600, worker=worker, brief=brief, resume=bool(worker.get("hasTranscript")), title=title,
-                             session=session, repo=repo, baseSha=sha, git={"name": run["gitName"], "email": run["gitEmail"]})
+                             session=session, repo=repo, baseSha=sha, git={"name": run["gitName"], "email": run["gitEmail"]},
+                             env=conf.get("env") or {}, path=conf.get("path") or [])
         return {"pane": reply["pane"], "cwd": reply["cwd"], "baseSha": sha}
 
     def fill_remote_repo(self, node, conf, run, sha):

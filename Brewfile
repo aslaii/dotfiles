@@ -15,6 +15,8 @@ brew "tmux"
 brew "jq"
 brew "wget"
 brew "agent-browser"
+tap "leostera/git-twig", "https://github.com/leostera/git-twig"
+brew "leostera/git-twig/git-twig"
 brew "rtk"
 
 # ── iOS Simulator automation ──────────────────────

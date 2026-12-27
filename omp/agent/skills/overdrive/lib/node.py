@@ -420,6 +420,26 @@ def is_half_made_worktree(folder):
         return False
 
 
+def any_worktree(repo):
+    lines = (git(repo, "worktree", "list", "--porcelain") or "").splitlines()
+    folders = [line[len("worktree "):] for line in lines if line.startswith("worktree ")]
+    return next((x for x in folders if os.path.exists(os.path.join(x, ".git"))), None)
+
+
+def add_worktree(repo, folder, branch, base):
+    def branch_exists():
+        return git(repo, "rev-parse", "--quiet", "--verify", f"refs/heads/{branch}")
+
+    if not branch_exists():
+        # twig shares unchanged files with another worktree, but not with --force and not from a bare repository.
+        # Without twig or another worktree, git makes a full copy.
+        os.makedirs(os.path.dirname(folder), exist_ok=True)
+        shared = run("git", "-C", any_worktree(repo) or repo, "twig", "new", "-b", branch, folder, base, timeout=600, env={**os.environ, "PATH": login_path()})
+        if shared.returncode == 0:
+            return
+    must_git(repo, "worktree", "add", "--force", *([folder, branch] if branch_exists() else ["-b", branch, folder, base]))
+
+
 def emulator_pid(ref):
     port = ref[len("emulator-"):]
     with contextlib.suppress(OSError, subprocess.TimeoutExpired):
@@ -978,8 +998,7 @@ class Node:
         if is_half_made_worktree(folder):
             must_git(repo, "worktree", "remove", "--force", "--force", folder)
         if not os.path.exists(os.path.join(folder, ".git")):
-            branch_exists = git(repo, "rev-parse", "--quiet", "--verify", f"refs/heads/{branch}")
-            must_git(repo, "worktree", "add", "--force", *([folder, branch] if branch_exists else ["-b", branch, folder, base]))
+            add_worktree(repo, folder, branch, base)
         return folder
 
     def command(self, m, doc, name, entry, cwd, title):
@@ -999,7 +1018,8 @@ class Node:
         pstack = os.path.join(C.SKILL, "pstack")
         if self.on_owners_mac:
             pstack = os.path.join(os.path.dirname(C.SKILL), "pstack")
-        env = {"PATH": f"{C.SKILL}/bin:{login_path()}", "OD_RUN": self.run, "OD_DIR": self.dir, "OD_WORKER": name,
+        path = ":".join([f"{C.SKILL}/bin", *(m.get("path") or []), login_path()])
+        env = {**(m.get("env") or {}), "PATH": path, "OD_RUN": self.run, "OD_DIR": self.dir, "OD_WORKER": name,
                "OD_ROLE": doc.get("role") or "worker", "OD_MODEL": doc["model"], "OD_REPORT": self.path("reports", f"{name}.md"),
                "OD_TITLE": title, "OD_PSTACK": pstack, "TMPDIR": os.path.join(self.scratch, name)}
         who = m.get("git") or {}
