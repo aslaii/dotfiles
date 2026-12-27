@@ -255,6 +255,17 @@ class TreeTest(RunTest):
         store.update("worker", "export-orders", head="newer")
         self.assertNotIn("success", [tone for _, tone in self.view(store).health_checks("export-orders")])
 
+    def test_the_log_leads_with_the_task_and_leaves_out_noise(self):
+        store = self.store()
+        store.put("run", "run", {"run": "r", "project": "P", "mode": "you", "state": "active"})
+        store.put("worker", "a", {"name": "a", "title": "Search", "state": "running"})
+        store.event("live", "a", "Search was used live at 3fbc1629f by b")
+        store.event("turn_ended", "a", "Search ended a turn")
+        shown = words_in(self.tree(store, "log"))
+        self.assertIn("Was used live by b", shown)
+        self.assertNotIn("ended a turn", shown)
+        self.assertEqual(self.view(store).about_whom("Searching is slow"), (None, "Searching is slow"))
+
     def test_moving_between_real_trees(self):
         store = self.demo()
         trees = [self.tree(store, tab, cols) for tab in board.TABS for cols in WIDTHS]
@@ -390,7 +401,7 @@ class WireTest(RunTest):
                 board.record(replay, source, HOSTS, tab, cols)
                 with open(replay, encoding="utf-8") as f:
                     lines = [json.loads(line) for line in f]
-                self.assertEqual([line["verb"] for line in lines], ["o", "s", "f"])
+                self.assertEqual([line["verb"] for line in lines], ["o", "f"])
                 self.assertEqual(lines[-1]["body"]["ops"][0][:4], ["add", "main", board.SURFACE, None])
 
 

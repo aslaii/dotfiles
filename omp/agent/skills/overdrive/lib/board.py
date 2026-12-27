@@ -7,6 +7,7 @@ from store import Store
 
 SURFACE = "overdrive"
 TABS = {"overview": "Overview", "models": "Models", "devices": "Devices", "log": "Log"}
+TAB_ICONS = {"overview": "grid", "models": "sparkle", "devices": "laptop", "log": "list"}
 STORE_KINDS = ("request", "decision", "worker", "host", "limits", "model", "owned", "gate", "verdict", "live", "pattern", "landed")
 WIDE_FROM_COLS = 105
 SECONDS_BETWEEN_LOOKS, SECONDS_BETWEEN_HIDDEN_LOOKS = 0.5, 10
@@ -19,25 +20,15 @@ LOG_LENGTH = 80
 FINISHED_WORKERS_IN_TEAM = 3
 UNFOLDED_EVENTS_NARROW, UNFOLDED_EVENTS_WIDE = 15, 40
 UNFOLDED_HEALTH_ROWS = 8
-LONGEST_NAME_AFTER_AN_EVENT = 28
 SECONDS_PER_HISTORY_SAMPLE = 2
-STYLES = """
-.sf-agent > .sf-agent-row > .sf-agent-name { flex: 0 1 auto; min-width: 0; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.sf-agent > .sf-agent-row > .sf-badge { flex-shrink: 0 }
-.sf-agent > .sf-agent-row > .sf-agent-task { flex-shrink: 1000; min-width: 0 }
-.sf-agent > .sf-agent-row > .sf-sp { display: none }
-.sf-agent > .sf-agent-row > .sf-agent-stats { flex-shrink: 0; margin-left: auto }
-.sf-agent .sf-agent-stats > .sf-agent-meter { width: 28px }
-.sf-agent > .sf-agent-kids { margin-top: 0; padding-top: 0; padding-bottom: 0; border: 0; box-shadow: none; background: none }
-"""
 PROVIDERS = {"anthropic": ("Claude", "provider:anthropic"), "antigravity-cli": ("Gemini", "provider:gemini"),
              "opencode-go": ("OpenCode", "provider:opencode")}
 WINDOW_NAMES = {"anthropic:5h": "5 hours", "anthropic:7d": "week", "anthropic:7d:fable": "week, Fable only",
                 "rolling-5h": "5 hours", "weekly": "week", "monthly": "month", "gemini-5h": "5 hours", "gemini-week": "week"}
 NAMES_WITHOUT_PROVIDER = {spec.split("/", 1)[1]: name for spec, name in MODEL_NAMES.items()}
 MODEL_ICONS = {"Opus": "provider:anthropic", "Fable": "provider:anthropic", "DeepSeek": "provider:deepseek", "Neon": "provider:gemini"}
-TERN_STATUS = {"queued": "pending", "starting": "running", "running": "running", "idle": "idle", "blocked": "idle", "held": "parked",
-               "stopping": "running", "reviving": "running", "done": "done", "failed": "failed"}
+WORKING = ("starting", "running", "stopping", "reviving")
+STATE_TONES = {"queued": "warning", "blocked": "warning", "idle": "muted", "held": "muted", "done": "success", "failed": "error"}
 STATE_WORDS = {"queued": "waiting for a free place", "starting": "starting", "running": "working", "idle": "waiting for the orchestrator",
                "blocked": "waiting for an approval", "held": "paused for the Claude limit", "stopping": "cleaning up",
                "reviving": "coming back after a crash", "done": "finished", "failed": "failed"}
@@ -46,12 +37,19 @@ OWNED_WORDS = {"pid": ("process", "processes"), "simulator": ("simulator", "simu
 EVENT_ICONS = {"worker_started": ("play", "accent"), "worker_crashed": ("warn", "warning"), "worker_back": ("repeat", "info"),
                "worker_failed": ("x-circle", "error"), "worker_ended": ("check", "success"), "turn_ended": ("check", "muted"),
                "turn_failed": ("warn", "warning"), "approval": ("lock", "warning"), "blocked_call": ("lock", "warning"), "quiet": ("clock", "warning"),
+               "message": ("message", "muted"), "gate": ("shield", "muted"), "verdict": ("scale", "muted"), "live": ("eye", "info"),
+               "flag": ("bug", "warning"), "landed": ("merge", "success"), "news": ("newspaper", "info"), "abandoned": ("x", "muted"),
                "delivery_failed": ("warn", "warning"), "decision_open": ("help", "warning"), "decision_answered": ("check", "success"),
                "limit_paused": ("pause", "warning"), "limit_resumed": ("play", "success"), "host_offline": ("plug", "error"),
                "host_online": ("plug", "success"), "wake": ("sun", "info"), "kept": ("folder", "warning"), "run_ended": ("check", "success"),
                "done": ("check", "success"), "sleep": ("moon", "info"), "awake": ("sun", "info"), "up": ("play", "accent"),
                "pause": ("pause", "warning"), "go": ("play", "success"), "allow": ("lock", "info"), "deny": ("lock", "warning")}
 PLAIN_EVENT_ICON = ("info", "muted")
+BUSY_ENOUGH_FOR_A_CHART = 25
+COMMIT = re.compile(r" at [0-9a-f]{7,40}\b")
+EVENTS_THAT_SAY_NOTHING_NEW = ("queued", "stop", "turn_ended")
+CHECK_NAMES = ("Code", "Tests", "Review", "Live")
+CHECK_ICONS = {"success": "check", "warning": "warn", "muted": "minus"}
 LANDED_BADGES = {"pr open": ("PR open", "info"), "on branch": ("on branch", "neutral"), "failed": ("landing failed", "error")}
 TEST_VERDICTS = {"proves the change": ("tests prove the change", "success"), "proves nothing new": ("tests prove nothing new", "warning"),
                  "no test": ("no test", "warning")}
@@ -239,6 +237,14 @@ def title_of(worker):
     return worker.get("title") or worker.get("name") or "worker"
 
 
+def provider_look(provider):
+    return PROVIDERS.get(provider, (provider, f"provider:{provider}"))
+
+
+def model_icon(spec):
+    return MODEL_ICONS.get(MODEL_NAMES.get((spec or "").partition(":")[0]), "sparkle")
+
+
 class View:
     def __init__(self, data, hosts, tab="overview", cols=140, now=None, missing=False):
         self.data, self.tab, self.wide, self.missing = data, tab, cols >= WIDE_FROM_COLS, missing
@@ -260,22 +266,23 @@ class View:
             return node("main", "col", text("title", t("Overdrive", "title")),
                         node("nothing", "empty", icon="rocket", title="No run here yet", text="The board fills in as soon as the run starts."),
                         gap="lg")
-        tabs = node("tabs", "tabs", active=self.tab, items=[{"id": id, "label": label, "title": f"Press {i}"}
+        tabs = node("tabs", "tabs", active=self.tab, items=[{"id": id, "label": f"\u00a0{label}", "icon": TAB_ICONS[id], "title": f"Press {i}"}
                                                           for i, (id, label) in enumerate(TABS.items(), 1)])
         body = {"overview": self.overview, "models": self.models, "devices": self.devices, "log": self.log}[self.tab]()
-        summary = [self.landing_line(), self.stats()] if self.tab == "overview" else []
-        return node("main", "col", self.head(), self.notice(), *summary, tabs, *body, gap="lg")
+        if self.tab == "overview":
+            body = [self.summary(), *body, self.landing_line()]
+        return node("main", "col", self.head(), self.notice(), tabs, *body, gap="lg")
 
     def landing_line(self):
         why = (self.run.get("landing") or {}).get("why")
-        return text("landing", t(why, "muted")) if why else None
+        return self.item("landing", ("merge", "muted"), [t(why, "muted")]) if why else None
 
     def head(self):
-        working = sum(TERN_STATUS.get(w.get("state")) == "running" for w in self.workers.values())
+        working = sum(w.get("state") in WORKING for w in self.workers.values())
         label = t(f"{working} working", "muted")
         activity = node("busy", "spinner", style="dots", label=[label]) if working else text("still", label, wrap="none")
         return node("head", "row",
-                    text("title", t("Overdrive", "title"), t(f"  {self.run.get('project', '')}", "muted"), truncate="end", grow=1, basis=0),
+                    text("title", t(self.run.get("project") or "Overdrive", "title"), truncate="end", grow=1, basis=0),
                     node("status", "row", *self.badges(), None if self.finished else activity, gap="sm", basis="content"), gap="md")
 
     def badges(self):
@@ -298,41 +305,35 @@ class View:
         quiet = span(self.seconds_since(max(reports)))
         return f"No news for {quiet}, so this may be out of date. Any overdrive command starts the updates again."
 
-    def stats(self):
+    def summary(self):
         requests = [r for r in self.data["request"].values() if r.get("state") != "dropped"]
-        done = sum(r.get("state") == "done" for r in requests)
-        left = f"{len(requests) - done} left" if done < len(requests) else "all done"
-        waiting = len(self.decisions("open"))
-        done_tile = {"label": "Done", "value": f"{done} of {len(requests)}" if requests else "–", "sub": left if requests else "no tasks yet"}
-        needs_tile = {"label": "Needs you", "value": str(waiting), "sub": self.needs_words(), **({"tone": "warning"} if waiting else {})}
-        tiles = [done_tile, needs_tile, self.limit_tile("anthropic:5h"), self.limit_tile("anthropic:7d")]
-        if self.wide:
-            return node("stats", "stats", items=tiles)
-        two_by_two = [node(f"stat{i}", "stats", items=[tile], grow=1, basis=0.4) for i, tile in enumerate(tiles)]
-        return node("stats", "row", *two_by_two, wrap=True, gap="md")
-
-    def needs_words(self):
-        numbers = [d["id"][1:] for d in self.decisions("open")]
+        done, waiting = sum(r.get("state") == "done" for r in requests), len(self.decisions("open"))
         stuck = sum(bool(self.trouble(w)) for w in self.workers.values())
-        words = [t(f"{'decision' if len(numbers) == 1 else 'decisions'} {', '.join(numbers)}")] if numbers else []
-        if stuck and words:
-            words.append(t(" · "))
+        facts = [self.fact("done", "list-checks", f"{done} of {len(requests)} done" if requests else "no tasks yet")]
+        if waiting:
+            facts.append(self.fact("waiting", "question", f"{count(waiting, 'decision')} for you", "warning"))
         if stuck:
-            words.append(t(f"{stuck} stuck", "warning"))
-        return words or "nothing is stuck"
+            facts.append(self.fact("stuck", "warn", f"{stuck} stuck", "warning"))
+        if not waiting and not stuck and not self.finished:
+            facts.append(self.fact("calm", "check", "nothing needs you", "success"))
+        return node("summary", "col", node("facts", "row", *facts, gap="lg", wrap=True),
+                    node("limits.left", "row", *self.tightest_limits(), gap="lg", wrap=True), gap="sm")
+
+    def fact(self, id, icon, words, tone=None, title=None):
+        return node(f"fact.{id}", "row", node(f"fact.{id}.i", "icon", name=icon, tone=tone or "muted", basis="content"),
+                    text(f"fact.{id}.t", t(words, tone), wrap="none", basis="content"), gap="sm", align="center", basis="content", title=title)
+
+    def tightest_limits(self):
+        facts = []
+        for provider, items in self.limits_by_provider().items():
+            name, icon = provider_look(provider)
+            tone = self.how_it_is_going(items)[1]
+            words = f"{max(0, 1 - max(item['used'] for item in items)):.0%} left"
+            facts.append(self.fact(provider, icon, words, None if tone == "success" else tone, title=name))
+        return facts
 
     def limits(self):
         return (self.data["limits"].get("all") or {}).get("items") or []
-
-    def limit_tile(self, id):
-        limit = next((item for item in self.limits() if item["id"] == id and item.get("used") is not None), None)
-        label = f"Claude, {WINDOW_NAMES[id]}"
-        if not limit:
-            return {"label": label, "value": "–", "sub": "no reading yet"}
-        tile = {"label": label, "value": f"{max(0, 1 - limit['used']):.0%} left", "sub": self.resets(limit)}
-        if limit["used"] >= 0.75:
-            tile["tone"] = "error" if limit["used"] >= CLAUDE_HOLD else "warning"
-        return tile
 
     def resets(self, limit):
         if not limit.get("resetsAt"):
@@ -348,12 +349,12 @@ class View:
             halves = [node(id, "col", *half, grow=1, basis=0) for id, half in (("left", tasks), ("side", [team]))]
             return [self.result(), node("wide", "row", *halves, gap="lg", align="start")]
         asked = [self.decision(d) for d in self.decisions("open")] + [self.advised(d) for d in self.decisions("advising")]
-        machines = [self.machine(key) for key in self.hosts]
+        machines = node("machines", "col", text("machines.head", t("Machines", "title")), *map(self.machine_line, self.hosts), gap="md")
         if not self.wide:
-            return [*asked, self.team(), node("machines", "col", *machines, gap="md"), self.cleanup()]
-        left = node("left", "col", *asked, self.team(), grow=1, basis=0, gap="lg")
-        side = node("side", "col", *machines, self.cleanup(), gap="md", basis="content", min={"w": "40ch"}, max={"w": "40ch"})
-        return [node("wide", "row", left, side, gap="lg", align="start")]
+            return [*asked, self.team(), machines]
+        main = node("work", "col", *asked, self.team(), grow=1, basis=0, gap="lg")
+        side = node("side", "col", machines, basis="content", min={"w": "40ch"}, max={"w": "40ch"})
+        return [node("wide", "row", main, side, gap="lg", align="start")]
 
     def decisions(self, state):
         return [d for d in self.data["decision"].values() if d.get("state") == state]
@@ -419,12 +420,12 @@ class View:
         waiting = [w for w in workers if w.get("state") not in LIVE and w.get("state") != "done"]
         ended = sorted((w for w in workers if w.get("state") == "done"), key=lambda w: to_ms(w.get("endedAt") or 0), reverse=True)
         recent, older = ended[:FINISHED_WORKERS_IN_TEAM], ended[FINISHED_WORKERS_IN_TEAM:]
-        rows = [node("MAIN", "agent", name="MAIN", task="Talks to you", status="idle"), self.agent(orchestrator) if orchestrator else None]
-        rows += [self.agent(w) for w in live + waiting + recent]
+        rows = [self.worker(w) for w in [orchestrator, *live, *waiting, *recent] if w]
         if older:
-            rows.append(node("older", "section", *[self.agent(w, depth=0) for w in older], head=[t(f"{len(older)} more finished", "muted")],
+            rows.append(node("older", "section", *map(self.worker, older), head=[t(f"{len(older)} more finished", "muted")],
                              collapsible=True, collapsed=True))
-        return node("team", "col", *rows, gap="xs")
+        rows = rows or [text("team.none", t("No worker has started yet.", "muted"))]
+        return node("team", "col", text("team.head", t("Workers", "title")), *rows, gap="lg")
 
     def trouble(self, w):
         if w.get("state") == "blocked":
@@ -449,29 +450,47 @@ class View:
     def host_name(self, key):
         return self.hosts.get(key, {}).get("name", key)
 
-    def agent(self, w, depth=None):
-        lead, state, id = w.get("role") == ORCHESTRATOR, w.get("state"), f"w:{w.get('name')}"
-        trouble, line = self.trouble(w), None if state in ("running", "done") else self.state_words(w)
-        badges = [{"text": self.host_name(w["host"])}] if w.get("host") else []
-        if state == "queued":
-            reason, _, line = self.state_words(w).partition(", ")
-            badges = [{"text": reason, "tone": "warning"}]
-        if trouble and state == "running":
-            badges.append({"text": trouble, "tone": "warning"})
-        if self.wide and w.get("role") not in (None, "worker", ORCHESTRATOR):
-            badges.append({"text": w["role"], "tone": "info"})
+    def worker(self, w):
+        id, state, lead = f"w:{w.get('name')}", w.get("state"), w.get("role") == ORCHESTRATOR
         landed = self.data["landed"].get(w.get("name")) if state == "done" else None
-        if landed:
-            badges = [*(badges if self.wide else []), self.landed_badge(landed)]
-        line_tone = "warning" if trouble else {"failed": "error"}.get(state, "muted")
-        if depth is None:
-            depth = 1 if lead or not self.wide else 2
-        level = (w.get("model") or "").partition(":")[2]
-        return node(id, "agent", text(f"{id}.state", t(capital(line), line_tone)) if line else None,
-                    name="ORCHESTRATOR" if lead else title_of(w), task=self.purpose(w) if self.wide else None,
-                    status=TERN_STATUS.get(state, "pending"), depth=depth, badges=badges,
-                    model=model_label(w["model"]) if w.get("model") else None, thinking=f"thinking{level.capitalize()}" if level else None,
-                    stats=self.agent_stats(w), tool=self.agent_tool(w), href=landed.get("pr") if landed else None)
+        badge = self.landed_badge(landed) if landed else None
+        words, tone = self.doing(w)
+        first = node(f"{id}.1", "row", text(f"{id}.n", t("Orchestrator" if lead else title_of(w), "strong"), truncate="end", grow=1, basis=0),
+                     node(f"{id}.b", "badge", **badge, basis="content") if badge else None, self.worked_for(id, w), gap="sm", align="center")
+        lines = node(f"{id}.c", "col", first, text(f"{id}.d", t(words, tone), truncate="end") if words else None,
+                     text(f"{id}.m", *self.place_and_model(w), truncate="end"), gap="xs", grow=1, basis=0)
+        dot = "accent" if state in WORKING else STATE_TONES.get(state, "muted")
+        return node(id, "row", node(f"{id}.i", "avatar", icon=model_icon(w.get("model")), status="warning" if self.trouble(w) else dot,
+                                    title=capital(self.state_words(w))), lines, gap="md", align="start", href=landed.get("pr") if landed else None)
+
+    def doing(self, w):
+        state, trouble, tool = w.get("state"), self.trouble(w), w.get("tool") or {}
+        if trouble:
+            return capital(trouble), "warning"
+        if state == "done":
+            return (w.get("reportHead") or "").replace("`", ""), None
+        if state == "running" and tool.get("intent"):
+            is_path = tool["intent"].startswith(("/", "~/"))
+            return f"{capital(tool.get('name') or 'open')} {os.path.basename(tool['intent'])}" if is_path else tool["intent"], None
+        return capital(self.state_words(w)), {"failed": "error", "queued": "warning"}.get(state)
+
+    def place_and_model(self, w):
+        context = w.get("context") or {}
+        share = (context.get("used") or 0) / context["limit"] if context.get("limit") and w.get("state") != "done" else 0
+        facts = [self.host_name(w["host"]) if w.get("host") else None, model_label(w["model"]) if w.get("model") else None]
+        spans = [t(" · ".join(filter(None, facts)), "muted")]
+        if share >= 0.75:
+            spans.append(t(f" · memory {share:.0%} full", "warning"))
+        return spans
+
+    def worked_for(self, id, w):
+        start = w.get("queuedAt") if w.get("state") == "queued" else w.get("startedAt")
+        if not start:
+            return None
+        if w.get("state") in WORKING or w.get("state") == "queued":
+            return node(f"{id}.t", "elapsed", age=RunningClock(to_ms(start)), tone="muted", basis="content")
+        end = w.get("endedAt") or w.get("lastActivity") or start
+        return text(f"{id}.t", t(span(max(0, to_ms(end) - to_ms(start)) / 1000), "muted mono"), wrap="none", basis="content")
 
     def landed_badge(self, landed):
         if landed.get("state") == "merged":
@@ -480,46 +499,36 @@ class View:
         words, tone = LANDED_BADGES.get(landed.get("state"), (landed.get("state") or "not landed", "neutral"))
         return {"text": words, "tone": tone}
 
-    def agent_tool(self, w):
-        tool = w.get("tool")
-        if w.get("state") != "running" or not tool:
-            return None
-        clock_props = {"age": RunningClock(to_ms(tool["at"]))} if tool.get("at") else {}
-        return {"name": tool.get("name"), "intent": tool.get("intent"), **clock_props}
+    def workers_on(self, key):
+        return [w for name, w in self.workers.items() if w.get("host") == key and w.get("state") in LIVE and name != ORCHESTRATOR]
 
-    def purpose(self, w):
-        if w.get("role") == ORCHESTRATOR:
-            return "Plans and hands out work"
-        if w.get("state") == "done" and w.get("reportHead"):
-            return w["reportHead"].replace("`", "")
-        texts = [self.data["request"].get(r, {}).get("text") for r in w.get("requests") or []]
-        return " / ".join(filter(None, texts)) or None
+    def machine_line(self, key):
+        host, id = self.hosts[key], f"on:{key}"
+        here = len(self.workers_on(key))
+        workers, tone = count(here, "worker") if here else "free", "muted"
+        if not host.get("online"):
+            workers, tone = (f"offline for {span(self.seconds_since(host['at']))}", "error") if host.get("at") else ("not connected yet", "muted")
+        full = [f"{label} {host[field]:.0%}" for field, label in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "Disk"))
+                if host.get("online") and (host.get(field) or 0) >= 0.75]
+        return node(id, "row", node(f"{id}.i", "icon", name=self.machine_icon(key), tone="error" if tone == "error" else "muted", basis="content"),
+                    text(f"{id}.n", t(host["name"]), truncate="end", grow=1, basis=0),
+                    text(f"{id}.f", t(", ".join(full), "warning"), wrap="none", basis="content") if full else None,
+                    text(f"{id}.w", t(workers, tone), wrap="none", basis="content"), gap="sm", align="center")
 
-    def agent_stats(self, w):
-        stats, context, state = {}, w.get("context") or {}, w.get("state")
-        if context.get("limit"):
-            share = (context.get("used") or 0) / context["limit"]
-            stats.update(context=round(share, 2), contextLabel=f"{share:.0%} of its context used")
-        start = w.get("queuedAt") if state == "queued" else w.get("startedAt")
-        if not start:
-            return stats
-        if TERN_STATUS.get(state) in ("running", "pending"):
-            return {**stats, "age": RunningClock(to_ms(start))}
-        end = w.get("endedAt") or w.get("lastActivity") or start
-        return {**stats, "took": max(0, to_ms(end) - to_ms(start))}
+    def machine_icon(self, key):
+        return "monitor" if key == "air" else "laptop"
 
-    def machine(self, key, details=False):
-        host = self.hosts[key]
-        here = [w for name, w in self.workers.items() if w.get("host") == key and w.get("state") in LIVE and name != ORCHESTRATOR]
-        frame = {"head": host["name"], "icon": "monitor" if key == "air" else "laptop"}
-        if details:
-            frame.update(grow=1, basis=0, min={"w": "34ch"})
+    def machine(self, key):
+        host, here = self.hosts[key], self.workers_on(key)
+        frame = {"head": [t(host["name"], "strong")], "icon": self.machine_icon(key), "grow": 1, "basis": 0, "min": {"w": "34ch"}}
         if not host.get("online"):
             return self.offline_machine(key, host, here, frame)
-        lines = [self.bar(f"{key}.{field}", label, host.get(field)) for field, label in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "Disk"))]
-        if details:
-            lines += self.machine_details(key, host, here)
-        return node(key, "card", *lines, meta=count(len(here), "worker"), **frame)
+        details = {"cpu": count(host["cores"], "core") if host.get("cores") else "", "ram": f"{host['ramGB']:.0f} GB" if host.get("ramGB") else "",
+                   "disk": f"{host['freeGB']:.0f} GB free" if host.get("freeGB") is not None else ""}
+        bars = [self.bar(f"{key}.{field}", icon, label, host.get(field), details[field])
+                for field, icon, label in (("cpu", "cpu", "CPU"), ("ram", "layers", "RAM"), ("disk", "database", "Disk"))]
+        return node(key, "card", *bars, self.cpu_chart(key, host), *[self.machine_worker(key, w) for w in here],
+                    meta=count(len(here), "worker") if here else "free", **frame)
 
     def offline_machine(self, key, host, here, frame):
         seen = host.get("at")
@@ -529,49 +538,44 @@ class View:
         return node(key, "card", *lines, tone="error" if seen else None,
                     meta=f"offline for {span(self.seconds_since(seen))}" if seen else "not connected yet", **frame)
 
-    def bar(self, id, label, value):
+    def bar(self, id, icon, label, value, detail):
         known = value is not None
-        return node(id, "row", text(f"{id}.l", t(label, "muted"), min={"w": "5ch"}),
+        return node(id, "row", node(f"{id}.i", "icon", name=icon, tone="muted", basis="content"), text(f"{id}.l", t(label), min={"w": "5ch"}),
                     node(f"{id}.m", "meter", value=round(value, 2) if known else None, size="md", thresholds={"warn": 0.75, "bad": 0.9},
-                         label=f"{value:.0%}" if known else "–", grow=1), gap="md")
+                         label=f"{value:.0%}" if known else "–", grow=1),
+                    text(f"{id}.d", t(detail, "muted"), wrap="none", min={"w": "11ch"}), gap="sm", align="center")
 
-    def machine_details(self, key, host, here):
+    def cpu_chart(self, key, host):
         history = [round(100 * (sample or 0)) for sample in host.get("history") or []]
-        chart = None
-        if len(history) > 1:
-            oldest = span(len(history) * SECONDS_PER_HISTORY_SAMPLE)
-            chart = node(f"{key}.chart", "chart", kind="line", size="sm", series=history, min=0, max=100, unit="%", last=False,
-                         labels=[f"CPU {oldest} ago", *[""] * (len(history) - 2), "now"], aria=f"CPU over the last {oldest}")
-        facts = [count(host["cores"], "core") if host.get("cores") else None,
-                 f"load {host['load']:.1f}" if host.get("load") is not None else None,
-                 f"{host['ramGB']:.0f} GB RAM" if host.get("ramGB") else None,
-                 f"{host['freeGB']:.0f} GB free" if host.get("freeGB") is not None else None]
-        rows = [self.machine_worker(key, w) for w in here] or [text(f"{key}.none", t("No workers here now", "muted"))]
-        return [chart, text(f"{key}.facts", t(" · ".join(filter(None, facts)), "muted")), node(f"{key}.workers", "col", *rows, gap="xs")]
+        if len(history) < 2 or max(history) < BUSY_ENOUGH_FOR_A_CHART:
+            return None
+        oldest = span(len(history) * SECONDS_PER_HISTORY_SAMPLE)
+        return node(f"{key}.chart", "chart", kind="line", size="sm", series=history, min=0, max=100, unit="%", last=False,
+                    labels=[f"CPU {oldest} ago", *[""] * (len(history) - 2), "now"], aria=f"CPU over the last {oldest}")
 
     def machine_worker(self, key, w):
         id, trouble = f"{key}.w:{w.get('name')}", self.trouble(w)
-        return node(id, "row", text(f"{id}.n", t(title_of(w), "strong"), truncate="end"),
+        return node(id, "row", node(f"{id}.i", "icon", name=model_icon(w.get("model")), basis="content"),
+                    text(f"{id}.n", t(title_of(w)), truncate="end", grow=1, basis=0),
                     text(f"{id}.s", t(trouble or self.state_words(w), "warning" if trouble else "muted"), wrap="none", basis="content"),
-                    gap="md", justify="between")
+                    gap="sm", align="center")
 
     def devices(self):
-        cards = [self.machine(key, details=True) for key in self.hosts]
-        return [node("machines", "row" if self.wide else "col", *cards, gap="md", align="start" if self.wide else None)]
+        cards = [self.machine(key) for key in self.hosts]
+        return [node("machines", "row" if self.wide else "col", *cards, gap="md", align="start" if self.wide else None), self.cleanup()]
 
     def cleanup(self):
         owned = list(self.data["owned"].values())
         kinds = [o.get("kind") for o in owned if o.get("state") == "open"]
         removed = sum(o.get("state") == "removed" for o in owned)
         parts = [count(kinds.count(kind), *OWNED_WORDS.get(kind, ("other thing",))) for kind in dict.fromkeys(kinds)]
-        words = "Nothing to clean up now."
-        if kinds:
-            words = f"{count(len(kinds), 'item')} this run made: {', '.join(parts)}. Removed when their task ends."
-        if removed:
-            words += f" {removed} already removed."
+        if not owned:
+            return None
+        words = f"{', '.join(parts)} in use by this run, removed when their task ends" if kinds else "nothing left to remove"
+        done = f" · {removed} removed" if removed else ""
         kept = [text(f"kept{o['id']}", t("Kept: ", "warning"), t(o.get("note") or str(o.get("ref")), "muted"))
                 for o in owned if o.get("state") == "kept"]
-        return node("cleanup", "col", text("cleanup.now", t("Cleanup  ", "strong"), t(words, "muted")), *kept, gap="xs")
+        return node("cleanup", "col", self.item("cleanup.now", ("trash", "muted"), [t("Cleanup", "strong")], [t(capital(words) + done, "muted")]), *kept, gap="xs")
 
     def models(self):
         read_at = (self.data["limits"].get("all") or {}).get("at")
@@ -584,15 +588,18 @@ class View:
                 text("models.head", t("Models", "title"), t("  this run, all machines, at API prices", "muted")), self.model_list()]
 
     def provider_cards(self):
+        return [self.provider_card(provider, items) for provider, items in self.limits_by_provider().items()]
+
+    def limits_by_provider(self):
         by_provider = {provider: [] for provider in PROVIDERS}
         for item in self.limits():
             if item.get("used") is not None:
                 by_provider.setdefault(item["provider"], []).append(item)
-        return [self.provider_card(provider, items) for provider, items in by_provider.items() if items]
+        return {provider: items for provider, items in by_provider.items() if items}
 
     def provider_card(self, provider, items):
         id = f"p:{provider}"
-        name, icon = PROVIDERS.get(provider, (provider, f"provider:{provider}"))
+        name, icon = provider_look(provider)
         size = {"grow": 1, "basis": 0.3, "min": {"w": "34ch"}} if self.wide else {}
         words, tone = self.how_it_is_going(items)
         shortest_first = sorted(items, key=lambda item: item.get("spanMs") or math.inf)
@@ -685,7 +692,7 @@ class View:
 
     def log(self):
         size = {"grow": 1, "basis": 0} if self.wide else {}
-        news = node("news", "col", text("news.head", t("What happened", "title")), *self.event_rows(), gap="sm", **size)
+        news = node("news", "col", text("news.head", t("Activity", "title")), *self.event_rows(), gap="sm", **size)
         side = [*self.night_decisions(), *self.finished_requests()]
         if not side or not self.wide:
             return [self.code_health(), news, *side]
@@ -751,37 +758,44 @@ class View:
         return [node(id, "table", cols=cols, rows=rows)]
 
     def health_block(self, name, checked):
-        spans = []
-        for words, tone in checked:
-            spans += [t(" · ", "muted")] if spans else []
-            spans.append(t(words, tone))
-        return node(f"health:{name}", "col", text(f"health:{name}.n", t(self.who(name), "strong")), text(f"health:{name}.c", *spans), gap="xs")
+        id = f"health:{name}"
+        marks = [node(f"{id}.{label}", "row", node(f"{id}.{label}.i", "icon", name=CHECK_ICONS[tone], tone=tone, basis="content"),
+                      text(f"{id}.{label}.t", t(label, "muted" if tone == "muted" else None), wrap="none", basis="content"),
+                      gap="xs", align="center", basis="content", title=capital(words)) for label, (words, tone) in zip(CHECK_NAMES, checked)]
+        problems = [words for words, tone in checked if tone == "warning"]
+        return node(id, "col", text(f"{id}.n", t(self.who(name), "strong"), lines=2), node(f"{id}.c", "row", *marks, gap="lg", wrap=True),
+                    text(f"{id}.p", t(capital(", ".join(problems)), "warning")) if problems else None, gap="xs")
 
     def pattern(self, p):
-        fix = f"Fix: {sentence(p['fix'])}" if p.get("fix") else ""
-        return self.item(f"pattern{p['id']}", ("bug", "warning"), [t(p.get("name", ""), "strong"), t("  "), t(p.get("where", ""), "path")],
-                         [t(f"{capital(sentence(p.get('why')))} {fix}".strip(), "muted")])
+        id = f"pattern{p['id']}"
+        return node(id, "card", text(f"{id}.where", t(p.get("where", ""), "path"), truncate="middle"), text(f"{id}.why", t(capital(sentence(p.get("why"))), "muted")),
+                    text(f"{id}.fix", t("Fix: ", "strong"), t(sentence(p["fix"]))) if p.get("fix") else None,
+                    icon="bug", head=p.get("name", ""), collapsible=True, collapsed=True)
 
     def event_rows(self):
         rows, day = [], None
-        for event in reversed(self.data["events"]):
+        for event in reversed([e for e in self.data["events"] if e["type"] not in EVENTS_THAT_SAY_NOTHING_NEW]):
             id, when = f"e{event['seq']}", datetime.datetime.fromtimestamp(to_ms(event["ts"]) / 1000)
             if day and when.date() != day:
                 rows.append(node(f"before{event['seq']}", "rule", label=[t(when.strftime("%A, %d %B"), "muted")]))
             day = when.date()
-            who = self.who(event.get("who"))
-            named = not who or who.lower() in event["text"].lower()
-            if who and len(who) > LONGEST_NAME_AFTER_AN_EVENT:
-                who = who[:LONGEST_NAME_AFTER_AN_EVENT].rstrip() + "…"
             icon, tone = EVENT_ICONS.get(event["type"], PLAIN_EVENT_ICON)
-            rows.append(node(id, "row", text(f"{id}.t", t(f"{when:%H:%M}", "muted mono"), basis="content", wrap="none"),
-                             node(f"{id}.i", "icon", name=icon, tone=tone, basis="content"),
-                             text(f"{id}.x", t(event["text"]), *([] if named else [t(f"  {who}", "muted")]), grow=1, basis=0), gap="sm", align="start"))
+            about, words = self.about_whom(COMMIT.sub("", event["text"]))
+            lines = [text(f"{id}.w", t(about, "strong"), truncate="end") if about else None, text(f"{id}.x", t(words, "muted" if about else None), lines=2)]
+            rows.append(node(id, "row", node(f"{id}.i", "icon", name=icon, tone=tone, basis="content"), node(f"{id}.c", "col", *lines, grow=1, basis=0),
+                             text(f"{id}.t", t(f"{when:%H:%M}", "muted mono"), basis="content", wrap="none"), gap="sm", align="start"))
         unfolded = UNFOLDED_EVENTS_WIDE if self.wide else UNFOLDED_EVENTS_NARROW
         if len(rows) > unfolded:
             older = node("news.older", "section", *rows[unfolded:], head=[t(f"{len(rows) - unfolded} older", "muted")], collapsible=True, collapsed=True)
             rows = [*rows[:unfolded], older]
         return rows or [text("news.none", t("Nothing yet.", "muted"))]
+
+    def about_whom(self, words):
+        titles = [title_of(w) for w in self.workers.values() if words.startswith(title_of(w) + " ")]
+        if not titles:
+            return None, words
+        title = max(titles, key=len)
+        return title, capital(words[len(title) + 1:])
 
     def who(self, who):
         if not who:
@@ -809,7 +823,7 @@ class View:
                 for r in done]
         return [node("requests", "col", text("requests.head", t("Finished tasks", "title"), t(f"  {len(done)}", "muted")), *rows, gap="md")]
 
-    def item(self, id, icon, first_line, second_line):
+    def item(self, id, icon, first_line, second_line=None):
         return node(id, "row", node(f"{id}.i", "icon", name=icon[0], tone=icon[1], basis="content"),
                     node(f"{id}.c", "col", text(f"{id}.1", *first_line), text(f"{id}.2", *second_line) if second_line else None, grow=1, basis=0),
                     gap="sm", align="start")
@@ -858,10 +872,6 @@ def packets(verb, body, size=60000):
 
 def opening():
     return {"id": SURFACE, "mode": "screen", "title": "Overdrive", "font": "sans", "closable": True}
-
-
-def styles():
-    return {"sf": SURFACE, "name": "board", "css": STYLES}
 
 
 class Board:
@@ -987,7 +997,6 @@ def live(source, hosts, tab):
         send("q", {"q": "hello", "v": [1], "app": SURFACE})
         sys.stdout.write(ASK_DEVICE_ATTRIBUTES)
         send("o", opening())
-        send("s", styles())
         problem = show(Board(source, hosts, tab, shutil.get_terminal_size().columns, send), fd)
     finally:
         close_and_swallow_late_answers()
@@ -997,7 +1006,7 @@ def live(source, hosts, tab):
 
 def record(path, source, hosts, tab, cols):
     tree = View(source.data, hosts, tab, cols).tree()
-    messages = [("o", opening()), ("s", styles()), ("f", {"sf": SURFACE, "s": 1, "ops": [["add", "main", SURFACE, None, tree]]})]
+    messages = [("o", opening()), ("f", {"sf": SURFACE, "s": 1, "ops": [["add", "main", SURFACE, None, tree]]})]
     with open(path, "w", encoding="utf-8") as f:
         for verb, body in messages:
             f.write(encode({"t": 0, "dir": "out", "verb": verb, "params": {}, "body": body}) + "\n")
