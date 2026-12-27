@@ -572,6 +572,8 @@ def cmd_down(args, store, run):
             store.update("run", "run", state="stopping")
             store.event("down", "you", "You ended the run")
         wait_until_done(store, run["run"])
+        with contextlib.suppress(TernError):
+            tern("rename", run["mainPane"], "")
     print(f"The run {run['run']} is over.")
     print("\n".join(cleanup_lines(store) or ["Nothing was left to remove, and nothing was kept."]))
     print(f"The whole report: overdrive report --run {run['run']}")

@@ -418,6 +418,7 @@ class OwnerTest(RunTest):
         self.assertIn("Kept: wt/login has uncommitted changes", said)
         self.refused("ask", "One more thing", "--run", self.run_id)
         self.assertIn("Shop Fixes", self.cli("report", "--run", self.run_id))
+        self.assertIn(["rename", str(MAIN_PANE), ""], self.tern_calls())
 
     def test_check_shows_problems_first(self):
         write(os.path.join(self.bin, "ssh"), FAKE_SSH, executable=True)
