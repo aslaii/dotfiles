@@ -71,12 +71,17 @@ class Placement(unittest.TestCase):
         self.assertEqual(self.choose(live=[big], needs=["local"], heavy=True), (None, "waits for the other big job on This Mac"))
         self.assertEqual(self.choose(live=[big], needs=["local"]), ("air", None))
 
-    def test_lander_does_not_wait_for_its_idle_heavy_author(self):
-        author = {"host": "air", "heavy": True, "state": "idle"}
-        self.assertEqual(self.choose(live=[author], role="lander", needs=["local"], heavy=True, lands="w0"), ("air", None))
+    def test_heavy_lander_waits_for_its_heavy_author_only_while_it_runs(self):
+        def land(author_state):
+            author = {"host": "air", "heavy": True, "state": author_state}
+            return self.choose(live=[author], role="lander", needs=["local"], heavy=True, lands="w0")
+        self.assertEqual(land("running"), (None, "waits for the other big job on This Mac"))
+        for state in ("idle", "starting", "blocked", "held", "stopping", "reviving"):
+            with self.subTest(author=state):
+                self.assertEqual(land(state), ("air", None))
 
     def test_lander_does_not_wait_for_the_place_of_its_author(self):
-        author, other = {"host": "air", "state": "idle"}, {"host": "air"}
+        author, other = {"host": "air", "state": "running"}, {"host": "air"}
         lander = {"role": "lander", "needs": ["local"], "lands": "w0"}
         self.assertEqual(self.choose(live=[author, other, other], **lander), ("air", None))
         self.assertEqual(self.choose(live=[author, other, other, other], **lander), (None, "waits for room on This Mac"))
@@ -86,7 +91,7 @@ class Placement(unittest.TestCase):
         lander = {"role": "lander", "needs": ["local"], "heavy": True}
         waits = (None, "waits for the other big job on This Mac")
         self.assertEqual(self.choose(live=[other], lands="gone", **lander), waits)
-        self.assertEqual(self.choose(live=[author, other], lands="w0", **lander), waits)
+        self.assertEqual(self.choose(live=[author, {**other, "state": "idle"}], lands="w0", **lander), waits)
 
     def test_macbook_pro_takes_two_workers(self):
         self.assertEqual(self.choose(live=[{"host": "pro"}], wantHost="pro"), ("pro", None))
