@@ -1,10 +1,11 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 const TICK_MS = 1000;
 const BUDGET_MS = 15_000;
 const BUDGET_NOTICE_SHARES = [0, 0.5, 0.75, 0.9];
+const ADVISOR_FILE = /^__advisor.*\.jsonl$/;
 
 const HEREDOC = /<<(-?)[ \t]*(['"\\]?)([^\s'"\\;&|<>()]+)['"]?/y;
 const REDIRECT = /<<<|<>|<&|<|>>|>\||>&|>/y;
@@ -667,6 +668,7 @@ export default function (pi) {
 	let budgetAt = 0;
 	let lastNotice = -1;
 	let lastUsed = 0;
+	const advisorOffsets = new Map();
 
 	const out = (kind, extra = {}) => {
 		try {
@@ -695,9 +697,15 @@ export default function (pi) {
 		if (OD_TITLE) await pi.setSessionName(OD_TITLE);
 		const sm = ctx.sessionManager;
 		out("start", { pid: process.pid, sessionId: sm?.getSessionId?.(), sessionFile: sm?.getSessionFile?.() });
+		// shortcut: what an advisor wrote in the last tick before a crash is not counted after the restart.
+		for (const path of advisorFiles(ctx)) advisorOffsets.set(path, statSync(path).size);
 		ctx.setInterval(() => tick(ctx), TICK_MS);
 	});
-	pi.on("session_shutdown", async () => { if (mainAgent) out("shutdown", { asked: stopped }); });
+	pi.on("session_shutdown", async (_e, ctx) => {
+		if (!mainAgent) return;
+		countAdvisors(ctx);
+		out("shutdown", { asked: stopped });
+	});
 
 	// omp's turn_start and turn_end mark single model steps; agent_start and agent_end mark a whole turn.
 	pi.on("agent_start", async () => {
@@ -719,9 +727,7 @@ export default function (pi) {
 		return toolName === "bash" ? gateFor(input.command, session) : gateForCode(input.code, session);
 	}
 
-	pi.on("message_end", async (e) => {
-		const message = e?.message;
-		if (message?.role !== "assistant") return;
+	function countRequest(message) {
 		const { input = 0, output = 0, cacheRead = 0, cacheWrite = 0, cost } = message.usage ?? {};
 		out("req", {
 			model: message.provider ? `${message.provider}/${message.model}` : message.model,
@@ -730,7 +736,30 @@ export default function (pi) {
 			ttft: message.ttft,
 			error: message.stopReason === "error",
 		});
+	}
+
+	pi.on("message_end", async (e) => {
+		if (e?.message?.role === "assistant") countRequest(e.message);
 	});
+
+	function advisorFiles(ctx) {
+		const folder = ctx.sessionManager?.getSessionFile?.()?.replace(/\.jsonl$/, "");
+		if (!folder || !existsSync(folder)) return [];
+		return readdirSync(folder).filter((name) => ADVISOR_FILE.test(name)).map((name) => join(folder, name));
+	}
+
+	// omp sends no message_end for its advisors; their transcripts are the only record of what they used.
+	function countAdvisors(ctx) {
+		for (const path of advisorFiles(ctx)) {
+			const { items, offset } = readNewItems(path, advisorOffsets.get(path) ?? 0);
+			advisorOffsets.set(path, offset);
+			for (const { message } of items) {
+				if (message?.role !== "assistant") continue;
+				// The Gemini CLI writes each tool step as a message without usage and bills them all in the last one.
+				if (message.usage?.totalTokens > 0 || message.stopReason === "error") countRequest(message);
+			}
+		}
+	}
 
 	pi.on("tool_call", async (e, ctx) => {
 		const input = e.input ?? {};
@@ -783,17 +812,22 @@ export default function (pi) {
 		sendOffset = offset;
 	}
 
-	function deliver(ctx) {
-		const size = statSync(sends, { throwIfNoEntry: false })?.size ?? 0;
-		if (size <= sendOffset) return;
-		const fresh = readFileSync(sends).subarray(sendOffset);
+	function readNewItems(path, offset) {
+		const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+		if (size <= offset) return { items: [], offset };
+		const fresh = readFileSync(path).subarray(offset);
 		const endOfFullLines = fresh.lastIndexOf("\n") + 1;
-		const messages = fresh.subarray(0, endOfFullLines).toString("utf8").split("\n").flatMap((line) => {
+		const items = fresh.subarray(0, endOfFullLines).toString("utf8").split("\n").flatMap((line) => {
 			try { return [JSON.parse(line)]; } catch { return []; }
 		});
+		return { items, offset: offset + endOfFullLines };
+	}
+
+	function deliver(ctx) {
+		const { items: messages, offset } = readNewItems(sends, sendOffset);
 		const stopAsked = messages.some((message) => message.type === "stop");
-		if (!endOfFullLines || (held && !stopAsked)) return;
-		rememberDelivered(sendOffset + endOfFullLines);
+		if (offset === sendOffset || (held && !stopAsked)) return;
+		rememberDelivered(offset);
 		if (stopAsked) return stop(ctx);
 		const says = messages.filter((message) => message.type === "say" && message.text);
 		if (!says.length) return;
@@ -821,6 +855,7 @@ export default function (pi) {
 
 	async function tick(ctx) {
 		if (stopped) return;
+		countAdvisors(ctx);
 		const hold = Boolean(ctl().hold?.includes(OD_WORKER));
 		if (hold && !held) {
 			held = true;

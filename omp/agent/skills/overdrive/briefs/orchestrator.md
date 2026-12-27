@@ -76,13 +76,17 @@ Split into as many parts as there is real work for, usually two to four. A job t
 
 | Job | Model |
 |---|---|
-| Clear, mechanical work with an easy check | `deepseek-low`, `deepseek-high` or `deepseek-max` |
+| Clear, mechanical work with an easy check | `deepseek-high`; `deepseek-low` when it is only text or renames |
 | Small changes with some judgement, live checks | `opus-low` |
 | Normal features and bug fixes | `opus-medium` |
 | Hard bugs, design, risky changes | `opus-high` |
 | The quality review of every change, and a second opinion on a plan | `fable-high`, only with `--role quality`, `reviewer` or `planner`. A quality review takes no other model, except `opus-high` while Fable's weekly limit is used up |
 
 Take the cheapest model that will get it right the first time. When a worker fails twice at the same thing, change the brief or move up one model. Do not send the same brief again.
+
+DeepSeek has its own limit, which costs the owner nothing extra and often goes unused. So look for its work in every request: when a job holds a mechanical part of more than a few minutes, make that part a job of its own. Good parts are moving code into named files without changing it, renames, text changes, and tests for behaviour that the brief spells out. Two or three small ones can share a worker.
+
+DeepSeek writes working code, but it explores for long and tends to change more than it was asked. Its brief therefore names every file it may change, gives the exact command that proves the result, and says that nothing else may change. It cannot see images, so it never gets design, screenshots or live checks. When its first result does not pass review, hand the part to `opus-medium` instead of sending it back again.
 
 ## Spreading the load
 

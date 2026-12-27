@@ -484,7 +484,7 @@ describe("in a session", () => {
 		const ctx = {
 			agent: { kind },
 			cwd: dir,
-			sessionManager: { getSessionId: () => "s1", getSessionFile: () => "/s1.jsonl" },
+			sessionManager: { getSessionId: () => "s1", getSessionFile: () => join(dir, "s1.jsonl") },
 			setInterval: (run) => { s.tick = run; },
 			isIdle: () => s.idle,
 			abort: () => { s.aborts++; s.idle = true; },
@@ -617,6 +617,31 @@ describe("in a session", () => {
 			kind: "req", model: "anthropic/claude-opus-5-6", ms: 4200, ttft: 900, error: false,
 			usage: { input: 2, output: 487, cacheRead: 169446, cacheWrite: 8643, cost: 0.25 },
 		});
+	});
+
+	test("each advisor request is counted once, without its tool steps and what an earlier process counted", async () => {
+		const transcript = join(dir, "s1/__advisor.guard.jsonl");
+		const reply = (output, stopReason = "stop") => `${JSON.stringify({
+			type: "message",
+			message: {
+				role: "assistant", provider: "antigravity-cli", model: "gemini-4-neon", stopReason,
+				usage: { input: 0, output, cacheRead: 0, cacheWrite: 0, totalTokens: output, cost: { total: output / 100 } },
+			},
+		})}\n`;
+		mkdirSync(join(dir, "s1"));
+		writeFileSync(transcript, reply(1));
+		const s = await session();
+		const [start, end] = [reply(30).slice(0, 40), reply(30).slice(40)];
+		appendFileSync(transcript, reply(0, "toolUse") + reply(20) + reply(0, "error") + start);
+		await s.tick();
+		await s.tick();
+		appendFileSync(transcript, end);
+		await s.emit("session_shutdown");
+		assert.deepEqual(inbox("req").map(({ model, usage, error }) => [model, usage.output, usage.cost, error]), [
+			["antigravity-cli/gemini-4-neon", 20, 0.2, false],
+			["antigravity-cli/gemini-4-neon", 0, 0, true],
+			["antigravity-cli/gemini-4-neon", 30, 0.3, false],
+		]);
 	});
 
 	test("a gated call is blocked and reported until its gate is allowed", async () => {
