@@ -102,6 +102,8 @@ marketplace:
   autoUpdate: "off"
 completion:
   notify: "off"
+terminal:
+  programStatus: false
 
 compaction:
   modelThresholds:
