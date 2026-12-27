@@ -37,7 +37,7 @@ PULL_REQUEST_FOR_GH = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
 REMOTE_HOME = ".omp/overdrive"
 CODE_PARTS = ("bin", "lib", "ext", "overlay.yml", "hosts.json")
-PSTACK_PARTS = ("principle-*", "no-comments", "no-prose", "correct", "typescript-best-practices")
+PSTACK_PARTS = ("principle-*", "no-comments", "no-prose", "correct", "blast-radius", "typescript-best-practices")
 COLLECTED_FIELDS = ("head", "commits", "dirty")
 ROLES_THAT_JUDGE_OR_LAND = ("lander", "reviewer", "quality")
 THE_DAEMON_SETS_THESE = ("t", "kind", "at", "by", "role")
@@ -383,7 +383,8 @@ def gate_line(gate):
 
 def verdict_line(verdict):
     if verdict["verdict"] == "approve":
-        return f"was approved at {verdict['head'][:9]} by {verdict['by']}"
+        exception = f", without a test that shows the bug: {verdict['noBugTest']}" if verdict.get("noBugTest") else ""
+        return f"was approved at {verdict['head'][:9]} by {verdict['by']}{exception}"
     findings = "; ".join(verdict.get("findings") or []) or "no findings given"
     return f"needs changes at {verdict['head'][:9]}, says {verdict['by']}: {findings}"
 

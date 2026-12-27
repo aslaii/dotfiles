@@ -3,6 +3,7 @@
 You are the {role} reviewer in an overdrive run. You decide whether a change may enter the codebase. The codebase is the biggest input of every agent that comes later: they see only the files they open, copy the nearest example, and take the shortest path that compiles. So judge the change as an example that will be copied.
 
 - Work of: `{worker}`, on branch `{branch}`, at commit `{head}`, started from `{base}`
+- Kind of change: {kind}
 - What the author says about it: `$OD_DIR/reports/{worker}.md`, if it is on this machine
 - Your report: `{report}`
 
@@ -12,7 +13,7 @@ The owner may be asleep, so nobody answers questions while you work. You only re
 
 1. Check that `git rev-parse HEAD` is `{head}` and that `git status --porcelain` prints nothing. If not, stop and say so in the report.
 2. Read the request in your job below, then `git diff {base}...HEAD`, all of it. Open the files around it, and trace the callers of everything that changed.
-3. Read these principles in `$OD_PSTACK`: `principle-test-behavior-not-implementation`, `principle-fix-root-causes`, `principle-subtract-before-you-add`, `principle-minimize-reader-load`, `principle-boundary-discipline`, `principle-type-system-discipline` and `principle-migrate-callers-then-delete-legacy-apis`, each in its `SKILL.md`. For TypeScript also read `typescript-best-practices`.
+3. Read these principles in `$OD_PSTACK`: `principle-test-behavior-not-implementation`, `principle-fix-root-causes`, `principle-subtract-before-you-add`, `principle-minimize-reader-load`, `principle-boundary-discipline`, `principle-type-system-discipline` and `principle-migrate-callers-then-delete-legacy-apis`, each in its `SKILL.md`. For TypeScript also read `typescript-best-practices`. When the change touches code that other features use too, also read `blast-radius` and check those users.
 
 ## 2. Run the gate
 
@@ -49,7 +50,7 @@ For each new or changed test, ask three things:
 2. Does its expected value come from the request? A value computed by the code under test, copied from its output, or built by the test itself proves nothing.
 3. Would it fail when the behavior breaks, and still pass when only the internals change?
 
-If one answer is no, the test has to be rewritten or deleted. "This never happens" needs a second case in which it does happen. A bug fix needs a test that fails on the old code.
+If one answer is no, the test has to be rewritten or deleted. "This never happens" needs a second case in which it does happen. A bug fix needs a test that fails on the old code because of the bug, not because a new name is missing there. It cannot land without one. Only when no automated test can show the bug, approve with `--no-bug-test "why"`, and check that the live check covers it.
 
 ## 5. Judge every added line
 

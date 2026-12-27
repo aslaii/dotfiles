@@ -445,10 +445,10 @@ class StartTest(RunTest):
         self.cli("ask", "Fix the login page")
 
     def test_start_queues_a_worker_with_its_brief(self):
-        self.start("login", "--for", "R1", "--needs", "ios,browser", "--heavy", "--docs")
+        self.start("login", "--for", "R1", "--needs", "ios,browser", "--heavy", "--docs", "--bug")
         w = self.store.get("worker", "login")
         self.assertEqual((w["state"], w["role"], w["model"]), ("queued", "worker", "anthropic/claude-opus-5-6:medium"))
-        self.assertEqual((w["needs"], w["heavy"], w["requests"], w["docs"]), (["ios", "browser"], True, ["R1"], True))
+        self.assertEqual((w["needs"], w["heavy"], w["requests"], w["docs"], w["bug"]), (["ios", "browser"], True, ["R1"], True, True))
         self.assertEqual((w["base"], w["useRepo"]), (self.run_doc()["base"], True))
         self.assertEqual(len(w["sessionId"]), 36)
         brief = self.brief_of("login")
@@ -696,6 +696,18 @@ class WorkerTest(CliTest):
         self.assertEqual((stopped["kind"], stopped["worker"], stopped["head"], stopped["ok"]), ("gate", "login", head, False))
         self.assertEqual((kept["ok"], kept["keeps"][0]["file"], kept["keeps"][0]["line"]), (True, "app.py", 2))
         self.refused("gate")
+
+    def test_the_gate_tells_a_bug_fix_without_a_failing_test(self):
+        base = self.git("rev-parse", "HEAD")
+        self.commit("fix")
+        self.assertIn("no test fails on the old code", self.cli("gate", OD_BASE=base, OD_BUG="1"))
+        self.assertNotIn("no test fails on the old code", self.cli("gate", OD_BASE=base))
+
+    def test_only_an_approval_can_excuse_the_missing_bug_test(self):
+        head = self.git("rev-parse", "HEAD")
+        self.cli("verdict", "search", "approve", "--head", head, "--no-bug-test", "Only a phone shows it", OD_ROLE="quality")
+        self.assertEqual(self.inbox()[0]["noBugTest"], "Only a phone shows it")
+        self.refused("verdict", "search", "changes", "--head", head, "--finding", "x", "--no-bug-test", "y", OD_ROLE="quality")
 
     def test_a_verdict_by_another_model_than_fable_says_so(self):
         head = self.git("rev-parse", "HEAD")

@@ -212,6 +212,16 @@ class ReadyTest(RepoCase):
         self.store.update("verdict", "cart", role="reviewer")
         self.assert_reasons("without the role quality")
 
+    def test_a_bug_fix_needs_a_test_that_fails_on_the_old_code(self):
+        self.approve()
+        self.store.update("worker", "cart", bug=True)
+        self.assert_reasons("fails on the old code")
+        self.store.update("gate", "cart", tests={"failsWithoutChange": True})
+        self.assert_reasons()
+        self.store.update("gate", "cart", tests={"failsWithoutChange": False})
+        self.store.update("verdict", "cart", noBugTest="Only a real phone shows it")
+        self.assert_reasons()
+
     def test_work_on_top_of_another_worker_needs_that_one_checked_or_landed(self):
         page = self.work("page", self.head)
         self.approve(page, "page")

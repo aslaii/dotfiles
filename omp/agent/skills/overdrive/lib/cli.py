@@ -830,6 +830,7 @@ def change_values(store, run, name):
     requests = [store.get("request", id) for id in author["requests"]]
     return {"worker": name, "branch": branch, "head": head, "base": author.get("baseSha") or author["base"], "mode": rules["mode"],
             "target": rules.get("target") or "none", "testflight": rules.get("testflight") or "no",
+            "kind": "a bug fix" if author.get("bug") else "not marked as a bug fix",
             "keeps": keeps_text(store.get("gate", name, {})),
             "requests": "\n".join(f"{r['id']}: {r['text']}" for r in requests) or "none"}
 
@@ -881,6 +882,8 @@ def cmd_start(args, store, run):
                      requests=requests, base=(args.base or run["base"]) if use_repo else None, useRepo=use_repo)
     if args.docs:
         doc["docs"] = True
+    if args.bug:
+        doc["bug"] = True
     queue_worker(store, run, doc, brief)
 
 
@@ -1210,6 +1213,9 @@ def cmd_gate(args):
     for f in sorted(gate["findings"], key=lambda f: f["level"] != "stop"):
         print(f"{f['level'].upper()} {f['file']}:{f['line']} {f['rule']}: {f['text']}")
     print("\n".join(tests_lines(tests)))
+    if os.environ.get("OD_BUG") == "1" and not landing.has_bug_proof({"tests": tests}):
+        print("  This job fixes a bug, and no test fails on the old code, so it cannot land yet. Add a test that shows the bug. "
+              "If no test can, say why in your report; the quality reviewer decides.")
     print(f"The gate is {'open' if ok else 'closed; fix what is named above, commit and run it again'} (commit {gate['head'][:10]}).")
     return 0 if ok else 1
 
@@ -1223,11 +1229,13 @@ def cmd_verdict(args):
     refuse_own_change(args.worker)
     if args.verdict == "changes" and not args.findings:
         die("say what has to change; add --finding once for each problem")
+    if args.no_bug_test and args.verdict != "approve":
+        die("--no-bug-test goes with approve; ask for the missing test with --finding")
     role, model, by = os.environ["OD_ROLE"], os.environ.get("OD_MODEL", ""), os.environ["OD_WORKER"]
     if role == "quality" and model and not model.startswith(FABLE):
         by += f" ({model_label(model)}, because Fable's weekly limit was used up)"
     send("verdict", worker=args.worker, head=full_sha(args.head), by=by, role=role, verdict=args.verdict,
-         findings=args.findings, at=now_iso())
+         findings=args.findings, noBugTest=args.no_bug_test, at=now_iso())
     print(f"Your verdict on {args.worker} is recorded: {args.verdict}.")
 
 
@@ -1340,6 +1348,7 @@ def build_parser():
     p.add_argument("--base", metavar="REF", help="start from this branch (a reviewer: the reviewed one)")
     p.add_argument("--no-repo", action="store_true", help="give it an empty folder in place of a worktree")
     p.add_argument("--docs", action="store_true", help="the job may add .md files")
+    p.add_argument("--bug", action="store_true", help="the job fixes a bug: it lands only with a test that fails on the old code")
     p = command("say", cmd_say, "send a worker a message")
     p.add_argument("name")
     p.add_argument("text", help="the message; - reads stdin")
@@ -1390,6 +1399,7 @@ def build_parser():
     p.add_argument("verdict", choices=("approve", "changes"))
     p.add_argument("--head", required=True, metavar="SHA", help="the commit you reviewed")
     p.add_argument("--finding", dest="findings", action="append", default=[], metavar="TEXT", help="repeat for each problem")
+    p.add_argument("--no-bug-test", metavar="WHY", help="with approve: why no automated test can show the bug that was fixed")
     p = command("live", cmd_live, "workers: record that you used the running product with another worker's change")
     p.add_argument("worker", help="the worker whose change you used")
     p.add_argument("--head", required=True, metavar="SHA", help="the commit you used")

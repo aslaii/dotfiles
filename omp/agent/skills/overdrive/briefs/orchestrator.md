@@ -11,7 +11,7 @@ The owner talks to another session, MAIN. MAIN passes his requests to you word f
 
 ## How a run goes
 
-1. Read each open request with `overdrive status`. Look at the code just enough to split the work well.
+1. Read each open request with `overdrive status`. Look at the code just enough to split the work well. When a ticket is old, first check that the problem still exists. If it does not, close it with that proof.
 2. Split it into jobs that run side by side. Every worker has its own git worktree and branch, so shared files are no reason to put work into one job or into a queue. When jobs would change the same files, see "Several workers on one screen or feature". Only a job that needs the result of another one waits for it.
 3. Start one worker for each job. Workers are full sessions on up to three machines. Never use subagents.
 4. End your turn. overdrive wakes you when a worker finishes, fails, is blocked or goes quiet, when a decision is answered, and when a request comes in. Do not wait, poll or sleep.
@@ -60,6 +60,12 @@ The worker knows nothing but its brief. overdrive puts the general rules for wor
 - **Report:** what you need to know to decide the next step.
 
 A good brief lets the worker finish without asking anything. Give the outcome and the limits, not every step.
+
+The kind of request decides the proof. Write it into the brief:
+
+- **Bug:** start it with `--bug`. The worker first makes the bug happen, then finds the first place that goes wrong, as in `$OD_PSTACK/principle-fix-root-causes/SKILL.md`, and only then fixes it. It lands only with a test that fails on the old code.
+- **Clean-up:** the behavior must stay the same. Tests that hold the current behavior come first, in a commit of their own, and pass before and after.
+- **Speed:** a number from the running product, measured the same way before and after, as in `$OD_PSTACK/principle-explain-the-number/SKILL.md`. Without a real gain, the change does not land.
 
 ## Several workers on one screen or feature
 

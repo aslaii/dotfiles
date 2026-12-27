@@ -173,6 +173,10 @@ def base_problem(store, worker):
     return f"it builds on commit {base[:10]}, which is not on {rules.get('target') or 'any target branch'}"
 
 
+def has_bug_proof(gate, verdict=None):
+    return bool((gate.get("tests") or {}).get("failsWithoutChange") or (verdict or {}).get("noBugTest"))
+
+
 def ready(store, worker):
     author = store.get("worker", worker) or {}
     head = author.get("head")
@@ -205,6 +209,10 @@ def ready(store, worker):
         reasons.append("nobody has used the running product with this work yet")
     elif not same_commit(live["head"], head):
         reasons.append("the running product was checked with an older version of this work; it must be checked again")
+
+    if author.get("bug") and gate and not has_bug_proof(gate, verdict):
+        reasons.append("it fixes a bug, but no test of it fails on the old code; add one that shows the bug, "
+                       "or let the quality reviewer say with --no-bug-test why no test can")
 
     problem_below = base_problem(store, author)
     return reasons + ([problem_below] if problem_below else [])

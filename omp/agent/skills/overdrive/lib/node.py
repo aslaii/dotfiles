@@ -1035,6 +1035,8 @@ class Node:
             env.update(OD_BRANCH=entry["branch"], OD_BASE=entry["base"])
         if doc.get("docs") is True:
             env["OD_DOCS"] = "1"
+        if doc.get("bug") is True:
+            env["OD_BUG"] = "1"
         return env
 
     def scope_prefix(self, name):
