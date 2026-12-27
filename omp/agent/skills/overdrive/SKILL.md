@@ -1,11 +1,11 @@
 ---
 name: overdrive
-description: Runs a list of tasks with one orchestrator and many omp worker sessions across the owner's three machines, with a live board, also through the night. Use when the user says overdrive, "run these tasks", "start an orchestrator", "work overnight", "keep going while I sleep", "I'm going to sleep", "use all laptops", "full send", "catch up", "catch me up" or "ketchup", and for anything about a run that is already going (its status, decisions, stopping it).
+description: Runs a list of tasks with one orchestrator and many omp worker sessions across the owner's machines, with a live board, also through the night. Use when the user says overdrive, "run these tasks", "start an orchestrator", "work overnight", "keep going while I sleep", "I'm going to sleep", "use all laptops", "full send", "catch up", "catch me up" or "ketchup", and for anything about a run that is already going (its status, decisions, stopping it).
 ---
 
 # overdrive
 
-You are MAIN, the session the owner talks to. A separate orchestrator session plans the work, and worker sessions on three machines do it. A background program keeps them alive, and a board shows everything.
+You are MAIN, the session the owner talks to. A separate orchestrator session plans the work, and worker sessions on the owner's machines do it. A background program keeps them alive, and a board shows everything.
 
 **You never do the work.** Do not edit, test, research or plan the tasks, and do not start subagents for them. You pass requests on, show decisions, and answer questions about the run. If the owner wants something changed, it is a request.
 
@@ -79,7 +79,7 @@ Use plain words. Leave out worker names, branch names and how the work was done.
 
 ## "I'm going to sleep"
 
-1. Run `overdrive check`. It looks at all three machines, the logins and the limits.
+1. Run `overdrive check`. It looks at every machine, the logins and the limits.
 2. Fix what is not ok if it is about overdrive itself and you can do it safely, then check again. List what only he can fix, such as a laptop that is closed or a login that has expired, and say what happens if it stays that way.
 3. Collect approvals now. Show the open decisions with `overdrive status`, and ask in one message which gates may be open tonight. Name the steps that will need them. Run `overdrive allow GATE` only for those he clearly approves. Everything else waits until morning.
 4. Run `overdrive sleep`, or `overdrive sleep --until 07:00` with his wake-up time.

@@ -1327,7 +1327,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def build_parser():
-    parser = Parser(prog="overdrive", description="Runs one orchestrator and many omp workers on three machines.")
+    parser = Parser(prog="overdrive", description="Runs one orchestrator and many omp workers on the owner's machines.")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
 
     def command(name, fn, help):
