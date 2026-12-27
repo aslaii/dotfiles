@@ -49,8 +49,26 @@ task:
     fable: "@second_opinion"
 
 retry:
-  modelFallback: false
+  modelFallback: true
   usageAwareFallback: false
+  fallbackChains: # only the advisor may switch; overdrive waits out the limits of the others
+    advisor:
+      - anthropic/claude-opus-5-6:low
+    default: []
+    plan: []
+    second_opinion: []
+    planner: []
+    slow: []
+    task: []
+    fast_worker: []
+    review: []
+    verify: []
+    vision: []
+    research: []
+    smol: []
+    tiny: []
+    commit: []
+    memory: []
   usageReservePct: 0
   usageReservePolicy: auto
 
