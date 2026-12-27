@@ -1,4 +1,4 @@
-import atexit, copy, json, os, random, sys, tempfile, unittest
+import atexit, copy, json, os, random, sys, tempfile, time, unittest
 
 HOME = tempfile.TemporaryDirectory(prefix="overdrive-board-test-")
 atexit.register(HOME.cleanup)
@@ -226,6 +226,21 @@ class TreeTest(RunTest):
         for landed, words in (({"state": "merged", "target": "dev"}, "merged to dev"), ({"state": "merged", "testflight": "build 3"}, "on TestFlight"),
                               ({"state": "pr open"}, "PR open"), ({"state": "on branch"}, "on branch"), ({"state": "failed"}, "landing failed")):
             self.assertEqual(view.landed_badge(landed)["text"], words)
+
+    def test_each_provider_gets_one_card_that_says_how_it_is_going(self):
+        store, hour = self.demo(), 3600 * 1000
+
+        def reading(provider, id, used, hours_left, hours):
+            return {"provider": provider, "id": id, "used": used, "resetsAt": time.time() * 1000 + hours_left * hour, "spanMs": hours * hour}
+        store.put("limits", "all", {"at": now_iso(), "items": [
+            reading("newcomer", "day", 0.8, 1, 24), reading("antigravity-cli", "gemini-week", 0.93, 12, 168),
+            reading("antigravity-cli", "gemini-5h", 0.2, 1, 5), reading("anthropic", "anthropic:5h", 0.5, 3, 5),
+            reading("opencode-go", "weekly", 0.3, 14, 168)]})
+        cards = self.view(store).provider_cards()
+        self.assertEqual([("".join(s["t"] for s in card["p"]["head"]), card["p"]["icon"], card["c"][0]["p"]["text"]) for card in cards], [
+            ("Claude", "provider:anthropic", "Going fast"), ("Gemini", "provider:gemini", "Nearly used up"),
+            ("OpenCode", "provider:opencode", "Plenty left"), ("newcomer", "provider:newcomer", "Running low")])
+        self.assertEqual([window["id"] for window in cards[1]["c"][1]["c"]], ["l:antigravity-cli:gemini-5h", "l:antigravity-cli:gemini-week"])
 
     def test_code_health_tells_each_check(self):
         store = self.demo()

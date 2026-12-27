@@ -30,10 +30,12 @@ STYLES = """
 .sf-agent .sf-agent-stats > .sf-agent-meter { width: 28px }
 .sf-agent > .sf-agent-kids { margin-top: 0; padding-top: 0; padding-bottom: 0; border: 0; box-shadow: none; background: none }
 """
-LIMIT_NAMES = {"anthropic:5h": "Claude, 5 hours", "anthropic:7d": "Claude, week", "anthropic:7d:fable": "Claude Fable, week",
-               "rolling-5h": "OpenCode, 5 hours", "weekly": "OpenCode, week", "monthly": "OpenCode, month",
-               "gemini-5h": "Gemini Neon, 5 hours", "gemini-week": "Gemini Neon, week"}
+PROVIDERS = {"anthropic": ("Claude", "provider:anthropic"), "antigravity-cli": ("Gemini", "provider:gemini"),
+             "opencode-go": ("OpenCode", "provider:opencode")}
+WINDOW_NAMES = {"anthropic:5h": "5 hours", "anthropic:7d": "week", "anthropic:7d:fable": "week, Fable only",
+                "rolling-5h": "5 hours", "weekly": "week", "monthly": "month", "gemini-5h": "5 hours", "gemini-week": "week"}
 NAMES_WITHOUT_PROVIDER = {spec.split("/", 1)[1]: name for spec, name in MODEL_NAMES.items()}
+MODEL_ICONS = {"Opus": "provider:anthropic", "Fable": "provider:anthropic", "DeepSeek": "provider:deepseek", "Neon": "provider:gemini"}
 TERN_STATUS = {"queued": "pending", "starting": "running", "running": "running", "idle": "idle", "blocked": "idle", "held": "parked",
                "stopping": "running", "reviving": "running", "done": "done", "failed": "failed"}
 STATE_WORDS = {"queued": "waiting for a free place", "starting": "starting", "running": "working", "idle": "waiting for the orchestrator",
@@ -324,9 +326,10 @@ class View:
 
     def limit_tile(self, id):
         limit = next((item for item in self.limits() if item["id"] == id and item.get("used") is not None), None)
+        label = f"Claude, {WINDOW_NAMES[id]}"
         if not limit:
-            return {"label": LIMIT_NAMES[id], "value": "–", "sub": "no reading yet"}
-        tile = {"label": LIMIT_NAMES[id], "value": f"{max(0, 1 - limit['used']):.0%} left", "sub": self.resets(limit)}
+            return {"label": label, "value": "–", "sub": "no reading yet"}
+        tile = {"label": label, "value": f"{max(0, 1 - limit['used']):.0%} left", "sub": self.resets(limit)}
         if limit["used"] >= 0.75:
             tile["tone"] = "error" if limit["used"] >= CLAUDE_HOLD else "warning"
         return tile
@@ -575,37 +578,65 @@ class View:
         note = t("  shared by all machines", "muted")
         if read_at and self.seconds_since(read_at) >= LIMITS_OLD_AFTER:
             note = t(f"  last read {self.ago(read_at)}", "warning")
-        limits = [self.limit(item) for item in self.limits() if item.get("used") is not None]
-        if not limits:
-            limits = [text("limits.none", t("No reading yet.", "muted"))]
+        limits = self.provider_cards() or [text("limits.none", t("No reading yet.", "muted"))]
         layout = {"gap": "lg", "wrap": True, "align": "start"} if self.wide else {"gap": "lg"}
         return [text("limits.head", t("Limits", "title"), note), node("limits", "row" if self.wide else "col", *limits, **layout),
                 text("models.head", t("Models", "title"), t("  this run, all machines, at API prices", "muted")), self.model_list()]
 
+    def provider_cards(self):
+        by_provider = {provider: [] for provider in PROVIDERS}
+        for item in self.limits():
+            if item.get("used") is not None:
+                by_provider.setdefault(item["provider"], []).append(item)
+        return [self.provider_card(provider, items) for provider, items in by_provider.items() if items]
+
+    def provider_card(self, provider, items):
+        id = f"p:{provider}"
+        name, icon = PROVIDERS.get(provider, (provider, f"provider:{provider}"))
+        size = {"grow": 1, "basis": 0.3, "min": {"w": "34ch"}} if self.wide else {}
+        words, tone = self.how_it_is_going(items)
+        shortest_first = sorted(items, key=lambda item: item.get("spanMs") or math.inf)
+        return node(id, "card", node(f"{id}.state", "badge", text=words, tone=tone),
+                    node(f"{id}.windows", "col", *map(self.limit, shortest_first), gap="md"),
+                    icon=icon, head=[t(name, "strong")], end=f"{id}.state", **size)
+
+    def how_it_is_going(self, items):
+        fullest = max(item["used"] for item in items)
+        if fullest >= CLAUDE_HOLD:
+            return "Nearly used up", "error"
+        if fullest >= 0.75:
+            return "Running low", "warning"
+        if max(self.projected_use(item) or 0 for item in items) >= CLAUDE_HOLD:
+            return "Going fast", "warning"
+        return "Plenty left", "success"
+
     def limit(self, item):
         id, used, claude = f"l:{item['provider']}:{item['id']}", item["used"], item["provider"] == "anthropic"
-        size = {"grow": 1, "basis": 0.3, "min": {"w": "34ch"}} if self.wide else {}
-        name = LIMIT_NAMES.get(item["id"], item.get("label") or item["id"])
+        name = capital(WINDOW_NAMES.get(item["id"], item.get("label") or item["id"]))
         marks = [{"at": CLAUDE_HOLD, "tone": "warning", "title": "Claude workers pause here"}] if claude else None
         return node(id, "col",
-                    node(f"{id}.h", "row", text(f"{id}.n", t(name, "strong")), text(f"{id}.l", t(f"{max(0, 1 - used):.0%} left")), justify="between"),
+                    node(f"{id}.h", "row", text(f"{id}.n", t(name)), text(f"{id}.l", t(f"{max(0, 1 - used):.0%} left", "strong")), justify="between"),
                     node(f"{id}.m", "meter", value=used, size="md", thresholds={"warn": 0.75, "bad": CLAUDE_HOLD}, marks=marks),
-                    text(f"{id}.s", t(self.resets(item), "muted"), *self.pace(item, claude)), gap="xs", **size)
+                    node(f"{id}.s", "row", text(f"{id}.r", t(self.resets(item), "muted")), self.pace(item, claude), justify="between"), gap="xs")
 
-    def pace(self, item, claude):
-        used, whole, resets = item["used"], item.get("spanMs"), item.get("resetsAt")
-        if claude and used >= CLAUDE_HOLD:
-            return [t(" · Claude workers are paused until then", "warning")]
+    def projected_use(self, item):
+        whole, resets = item.get("spanMs"), item.get("resetsAt")
         if not whole or not resets:
-            return []
+            return None
         passed = 1 - (resets - self.now * 1000) / whole
         enough_to_judge = 0.1 < passed <= 1
-        if not enough_to_judge:
-            return []
-        if claude and used / passed >= CLAUDE_HOLD:
-            seconds_to_pause = whole / 1000 * passed * (CLAUDE_HOLD - used) / used
-            return [t(f" · on pace to pause in {span(seconds_to_pause)}", "warning")]
-        return [t(f" · on pace to use {min(used / passed, 9.99):.0%}", "muted")]
+        return item["used"] / passed if enough_to_judge else None
+
+    def pace(self, item, claude):
+        id, used, projected = f"l:{item['provider']}:{item['id']}.p", item["used"], self.projected_use(item)
+        if claude and used >= CLAUDE_HOLD:
+            return text(id, t("workers paused until then", "warning"))
+        if projected is None:
+            return None
+        if claude and projected >= CLAUDE_HOLD:
+            seconds_to_pause = item["spanMs"] / 1000 * (CLAUDE_HOLD - used) / projected
+            return text(id, t(f"on pace to pause in {span(seconds_to_pause)}", "warning"))
+        return text(id, t(f"on pace to use {min(projected, 9.99):.0%}", "warning" if projected >= CLAUDE_HOLD else "muted"))
 
     def model_list(self):
         models = sorted(self.data["model"].values(), key=lambda m: -(m.get("cost") or 0))
@@ -619,7 +650,8 @@ class View:
         read = (m.get("input") or 0) + (m.get("cached") or 0)
         speed = f"{1000 * (m.get('genTokens') or 0) / m['genMs']:.0f} tok/s" if m.get("genMs") else "–"
         first = f"{(m.get('ttftMs') or 0) / m['ttftN'] / 1000:.1f}s" if m.get("ttftN") else "–"
-        return {"name": NAMES_WITHOUT_PROVIDER.get(m.get("model"), m.get("model") or "unknown"), "speed": speed, "value": dollars(m.get("cost")),
+        name = NAMES_WITHOUT_PROVIDER.get(m.get("model"), m.get("model") or "unknown")
+        return {"name": name, "icon": MODEL_ICONS.get(name, "sparkle"), "speed": speed, "value": dollars(m.get("cost")),
                 "requests": f"{m.get('requests') or 0:,}", "share": round((m.get("cost") or 0) / spent, 3) if spent else 0, "first": first,
                 "cached": f"{(m.get('cached') or 0) / read:.0%}" if read else "–", "errors": f"{m.get('errors') or 0:,}"}
 
@@ -632,9 +664,11 @@ class View:
             cols.append({"id": id, "head": head, "priority": priority, "grow": 1, **layout})
         rows = []
         for f in facts:
-            drawn = {"name": [t(f["name"], "strong")], "share": {"meter": {"value": f["share"], "title": f"{f['share']:.0%} of the value"}},
+            drawn = {"name": {"text": [t(f["name"], "strong")], "icon": f["icon"]},
+                     "share": {"meter": {"value": f["share"], "title": f"{f['share']:.0%} of the value"}},
                      "errors": [t(f["errors"], "muted" if f["errors"] == "0" else "error")]}
-            rows.append({"id": f["name"], "cells": {**f, **drawn}})
+            shown = {id: f[id] for id, _, _ in columns}
+            rows.append({"id": f["name"], "cells": {**shown, **drawn}})
         return node("models.table", "table", cols=cols, rows=rows)
 
     def model_block(self, f):
@@ -642,9 +676,12 @@ class View:
         known = [f"{f['requests']} requests", f["speed"], f"first reply {f['first']}", f"{f['cached']} cached"]
         facts = [t(" · ".join(fact for fact in known if "–" not in fact), "muted")]
         if f["errors"] != "0":
-            facts.append(t(f" · {f['errors']} errors", "error"))
-        return node(id, "col", node(f"{id}.h", "row", text(f"{id}.n", t(f["name"], "strong")), text(f"{id}.v", t(f["value"], "mono")), justify="between"),
-                    node(f"{id}.m", "meter", value=f["share"], size="md", title=f"{f['share']:.0%} of the value"), text(f"{id}.f", *facts), gap="xs")
+            facts.append(t(f" · {f['errors']} {'error' if f['errors'] == '1' else 'errors'}", "error"))
+        numbers = node(f"{id}.c", "col",
+                       node(f"{id}.h", "row", text(f"{id}.n", t(f["name"], "strong")), text(f"{id}.v", t(f["value"], "mono")), justify="between"),
+                       node(f"{id}.m", "meter", value=f["share"], size="md", title=f"{f['share']:.0%} of the value"), text(f"{id}.f", *facts),
+                       gap="xs", grow=1, basis=0)
+        return node(id, "row", node(f"{id}.i", "avatar", icon=f["icon"], title=f["name"]), numbers, gap="md", align="start")
 
     def log(self):
         size = {"grow": 1, "basis": 0} if self.wide else {}
