@@ -35,13 +35,20 @@ def choose(worker, hosts, workers, config, claude_used, claude_back_s=None):
             return None, f"waits for {names(measured, config)}: git there asks for the passphrase of its signing key"
         measured = committing
 
-    living = {k: [w for w in workers.values() if w.get("host") == k and w["state"] in LIVE and w["name"] != ORCHESTRATOR]
+    takes_no_place = (ORCHESTRATOR, worker.get("lands"))
+    living = {k: [w for w in workers.values() if w.get("host") == k and w["state"] in LIVE and w["name"] not in takes_no_place]
               for k in measured}
     roomy = [k for k in measured if len(living[k]) < config[k]["max"]
              and hosts[k]["ram"] < config[k]["maxRam"] and hosts[k]["cpu"] < config[k]["maxCpu"]]
     if not roomy:
         return None, f"waits for room on {names(measured, config)}"
-    free = [k for k in roomy if not (worker.get("heavy") and any(w.get("heavy") for w in living[k]))]
+
+    author = workers.get(worker.get("lands"), {})
+    author_runs_big_job = author.get("heavy") and author["state"] == "running"
+
+    def has_big_job(k):
+        return any(w.get("heavy") for w in living[k]) or (author_runs_big_job and author.get("host") == k)
+    free = [k for k in roomy if not (worker.get("heavy") and has_big_job(k))]
     if not free:
         return None, f"waits for the other big job on {names(roomy, config)}"
 
