@@ -1,0 +1,90 @@
+claudeResets: # omp opens a dialog for every window that is unset
+  autoRedeem5h: no
+  autoRedeemWeekly: no
+  autoRedeemFable: no
+codexResets:
+  autoRedeem5h: no
+  autoRedeemWeekly: no
+
+modelPreset: "" # omp lets a preset replace modelRoles
+defaultThinkingLevel: medium
+modelRoles:
+  second_opinion: anthropic/claude-fable-5-2:high
+  default: anthropic/claude-opus-5-6:medium
+  plan: anthropic/claude-opus-5-6:high
+  planner: anthropic/claude-opus-5-6:high
+  slow: anthropic/claude-opus-5-6:high
+  task: anthropic/claude-opus-5-6:medium
+  fast_worker: anthropic/claude-sonnet-5-6:low
+  review: anthropic/claude-opus-5-6:low
+  verify: antigravity-cli/gemini-4-neon:high
+  vision: antigravity-cli/gemini-4-neon:high
+  advisor: antigravity-cli/gemini-4-neon:high
+  research: antigravity-cli/gemini-4-neon:high
+  smol: stencil/meta/muse-glimmer-1.5:low
+  tiny: stencil/meta/muse-glimmer-1.5:low
+  commit: stencil/meta/muse-glimmer-1.5:low
+  memory: stencil/meta/muse-glimmer-1.5:low
+advisor:
+  enabled: true
+prewalk:
+  enabled: false
+  auto: "off"
+task:
+  eager: default
+  autoParallel: "off"
+  prewalk: false
+  maxRecursionDepth: 1
+  maxEffort: high
+  agentModelOverrides:
+    task: "@task"
+    scout: "@smol"
+    sonic: "@fast_worker"
+    reviewer: "@review"
+    security-reviewer: "@review"
+    terra: "@slow"
+    planner: "@planner"
+    verifier: "@verify"
+    researcher: "@research"
+    fable: "@second_opinion"
+
+retry:
+  modelFallback: false
+  usageAwareFallback: false
+  usageReservePct: 0
+  usageReservePolicy: auto
+
+ask:
+  enabled: false
+edit:
+  mode: apply_patch
+tools:
+  approvalMode: yolo
+  restrictedFolders: []
+  approval: # omp lets a machine's own `prompt` beat yolo
+    bash: allow
+    eval: allow
+    write: allow
+    edit: allow
+    apply_patch: allow
+    task: allow
+    browser: allow
+computer:
+  enabled: false
+dev:
+  autoqa: false
+plan:
+  defaultOnStartup: false
+autoResume: false
+startup:
+  setupWizard: false
+  checkUpdate: false
+  changelogMode: hidden
+marketplace:
+  autoUpdate: "off"
+completion:
+  notify: "off"
+
+compaction:
+  modelThresholds:
+    "anthropic/claude-*": f300000
