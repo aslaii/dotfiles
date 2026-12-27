@@ -101,7 +101,7 @@ Say what a job needs and let overdrive pick the machine:
 - `--needs ios,browser` takes one or more of `local`, `mac`, `linux`, `ios`, `android`, `browser`.
 - `--needs local` keeps the job on the owner's Mac. Use it when the job needs `.env` files or any other file that is not in git, because other machines only get the repository.
 - `ios` runs on the two Macs. `android` runs on all three machines, so leave the Macs to iOS work when there is any. Work without a simulator, such as a server, a website or plain tests, needs no `ios` or `android` and can go to the laptop.
-- Each worker makes its own simulator or emulator, so several of them run at once, also on one machine.
+- Each worker makes its own simulator or emulator. On the owner's Mac only one iOS simulator can run at a time, and the others wait for it, so spread live checks over both Macs and let authors there test one after the other. The other machines have no such limit.
 - `--heavy` keeps every other heavy job off the machine until the worker has ended. Use it only when nearly the whole job is load, such as a release build or a long test suite. A job that writes code and builds now and then is not heavy, also when it uses a simulator: workers take turns for their builds.
 - `--host KEY` picks a machine yourself. Use it only when there is a real reason.
 - `--no-repo` is for jobs that need no code, such as research.
