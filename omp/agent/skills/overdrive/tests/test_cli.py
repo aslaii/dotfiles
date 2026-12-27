@@ -220,19 +220,25 @@ class UpTest(RunTest):
             self.cli("full-send")
             self.assertEqual(self.run_doc()["landing"]["mode"], "full-send")
 
-    def test_board_opens_beside_a_wide_pane_and_leaves_the_owners_view_alone(self):
+    def test_a_run_gets_its_own_session_with_the_board_beside_a_wide_main(self):
         self.up()
         calls = self.tern_calls()
-        self.assertIn(["split", str(MAIN_PANE), "right"], [c[:3] for c in calls])
-        self.assertNotIn("focus", [c[0] for c in calls])
+        self.assertIn(["new", "session", "Shop Fixes"], [c[:3] for c in calls])
+        self.assertIn(["unpark", str(MAIN_PANE), "Shop Fixes"], calls)
+        self.assertIn(["move", str(BOARD_PANE), "right-of", str(MAIN_PANE)], calls)
         self.assertIn(["rename", str(MAIN_PANE), "MAIN: Shop Fixes"], calls)
 
-    def test_board_opens_as_a_tab_of_the_same_session_when_the_pane_is_narrow(self):
+    def test_a_narrow_main_comes_before_the_board_in_the_runs_session(self):
         self.set_pane_width(149)
         self.up()
-        calls = [c[:3] for c in self.tern_calls()]
-        self.assertIn(["new", "tab", "shop session"], calls)
-        self.assertNotIn("split", [c[0] for c in calls])
+        moved = [c for c in self.tern_calls() if c[0] in ("unpark", "move")]
+        self.assertEqual(moved, [["unpark", str(MAIN_PANE), "Shop Fixes"], ["unpark", str(BOARD_PANE), "Shop Fixes", "--no-focus"]])
+
+    def test_main_returns_to_its_old_session_when_the_move_fails(self):
+        tern = os.path.join(self.bin, "tern")
+        write(tern, FAKE_TERN + "\nif sys.argv[1] == 'unpark' and 'Shop Fixes' in sys.argv: sys.exit('no window')\n", executable=True)
+        self.assertIn("did not arrange the tabs", self.up())
+        self.assertIn(["unpark", str(MAIN_PANE)], self.tern_calls())
 
     def test_the_run_starts_when_tern_does_not_answer(self):
         said = self.up(OD_TERN="/does/not/exist")

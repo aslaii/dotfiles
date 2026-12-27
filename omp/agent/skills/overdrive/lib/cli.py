@@ -181,6 +181,47 @@ def focused_block(blocks):
     return next((b["id"] for s, t, b in blocks if s["shown"] and t["shown"] and b["focused"]), None)
 
 
+def board_launch(run):
+    return ["--json", "--cwd", run["cwd"], "--",
+            sys.executable, os.path.join(SKILL, "lib", "board.py"), "--run", run["run"]]
+
+
+def move_to_session(block, session, show):
+    view = [] if show else ["--no-focus"]
+    tern("park", block)
+    try:
+        tern("unpark", block, session, *view)
+    except TernError:
+        with contextlib.suppress(TernError):
+            tern("unpark", block, *view)
+        raise
+
+
+def open_run_session(run):
+    """Gives the run a Tern session with its name: MAIN first, then the board. Workers join it later."""
+    pane, name = run["mainPane"], run["project"]
+    blocks = tern_blocks()
+    own = next(((s, b) for s, _, b in blocks if b["id"] == pane), None)
+    if not own:
+        raise TernError("your Tern pane was not found")
+    session, block = own
+    if session["name"] == name:
+        return f"The board is {open_board(run)}."
+    place = "tab" if any(s["name"] == name for s, _, _ in blocks) else "session"
+    board = tern("new", place, name, *board_launch(run))["block"]
+    with contextlib.suppress(TernError):
+        tern("rename", board, f"Board: {name}")
+    try:
+        move_to_session(pane, name, show=focused_block(blocks) == pane)
+        if (block.get("cols") or 0) >= WIDE_PANE:
+            tern("move", board, "right-of", pane)
+        else:
+            move_to_session(board, name, show=False)
+    except TernError as e:
+        return f"The board is in the Tern session {name}, but Tern did not arrange the tabs as planned ({e})."
+    return f"This conversation and the board are now in their own Tern session, {name}."
+
+
 def open_board(run, as_tab=False):
     pane = int(os.environ.get("TERN_PANE") or run["mainPane"])
     blocks = tern_blocks()
@@ -189,8 +230,7 @@ def open_board(run, as_tab=False):
         raise TernError("your Tern pane was not found")
     session, block = own
     owners_view = focused_block(blocks)
-    launch = ["--json", "--cwd", run["cwd"], "--",
-              sys.executable, os.path.join(SKILL, "lib", "board.py"), "--run", run["run"]]
+    launch = board_launch(run)
     beside = not as_tab and (block.get("cols") or 0) >= WIDE_PANE
     if beside:
         board = tern("split", pane, "right", *launch)["block"]
@@ -323,14 +363,14 @@ def cmd_up(args):
     changed = git_output_or_none(repo, "status", "--porcelain") if repo else None
     if changed:
         print(f"Note: {repo} has uncommitted changes in {len(changed.splitlines())} files; workers do not see them.")
-    if not ensure_daemon(run_id):
-        print(daemon_problem(run_id))
     try:
-        print(f"The board is {open_board(run)}.")
+        print(open_run_session(run))
     except TernError as e:
         print(f"The board did not open ({e}); try `overdrive board --run {run_id}`.")
     with contextlib.suppress(TernError):
         tern("rename", pane, f"MAIN: {project}")
+    if not ensure_daemon(run_id):
+        print(daemon_problem(run_id))
     print("Next: keep this running in the background and act on each line that starts with OVERDRIVE:")
     print(f"  overdrive feed --run {run_id}")
 

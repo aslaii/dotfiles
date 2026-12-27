@@ -31,7 +31,7 @@ The command is `~/dotfiles/omp/agent/skills/overdrive/bin/overdrive`, written as
 
    If `up` refuses because the start has commits that are not on the target branch, show him the list and ask: leave them out with the `--base` it names, or keep them with `--landing local` or `--landing pr`. Do not choose for him.
 3. Start the feed as a supervised service with the bash tool: `name: "overdrive-feed"`, `command: "overdrive feed"`, `notify: "^OVERDRIVE"`. It wakes you when something needs the owner.
-4. Tell him in a few sentences that it runs, how many requests it took, that the board is open, and how finished work lands. Then end your turn. Do not poll.
+4. Tell him in a few sentences that it runs, how many requests it took, that this conversation, the board and all sessions of the run are in a Tern session with the name of the run, and how finished work lands. Then end your turn. Do not poll.
 
 Is a run for this project already going? Then add the tasks to it with `overdrive ask`.
 

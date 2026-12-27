@@ -30,8 +30,6 @@ HISTORY = 60
 TAKES_MESSAGES = ("running", "idle", "blocked", "held")
 OVER = ("done", "failed")
 OMP = os.path.expanduser("~/.local/bin/omp")
-TERN = next((p for p in ("/Applications/Tern.app/Contents/MacOS/tern", os.path.expanduser("~/.local/bin/tern"))
-             if os.path.exists(p)), "tern")
 GH = shutil.which("gh") or "/opt/homebrew/bin/gh"
 PULL_REQUEST_FOR_GH = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
@@ -216,17 +214,6 @@ def copy_shots_home(ssh, run, shots, folder):
     wanted = " ".join(map(shlex.quote, shots))
     list_existing = f"for f in {wanted}; do if [ -f \"$f\" ]; then printf '%s\\n' \"$f\"; fi; done"
     unpack_from(ssh, f"cd {there} || exit 1; {list_existing} | tar -czf - -T -", folder, timeout=120)
-
-
-def tern(*args):
-    return run_command([TERN, *map(str, args)], timeout=15)
-
-
-def tern_session_of(pane):
-    for session in json.loads(tern("ls", "--json"))["sessions"]:
-        if any(str(block["id"]) == str(pane) for tab in session["tabs"] for block in tab["blocks"]):
-            return session["name"]
-    return None
 
 
 def fetch_usage():
@@ -1124,7 +1111,7 @@ class Daemon:
                  partial(self.launched, name, worker.get("revived", 0)), lane=f"worker:{name}")
 
     def launch(self, node, conf, run, worker):
-        name, repo, session = worker["name"], run.get("repo"), f"{run['project']} workers"
+        name, repo = worker["name"], run.get("repo")
         with open(os.path.join(self.folder, "briefs", f"{name}.md"), encoding="utf-8") as f:
             brief = f.read()
         sha = worker.get("baseSha")
@@ -1135,10 +1122,8 @@ class Daemon:
         title = f"{worker['role'].upper()}: {worker['title']} ({model_label(worker['model'])})"
         if name == ORCHESTRATOR:
             title = f"ORCHESTRATOR: {run['project']}"
-            with contextlib.suppress(OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                session = tern_session_of(run["mainPane"]) or session
         reply = node.request("launch", timeout=600, worker=worker, brief=brief, resume=bool(worker.get("hasTranscript")), title=title,
-                             session=session, repo=repo, baseSha=sha, git={"name": run["gitName"], "email": run["gitEmail"]},
+                             session=run["project"], repo=repo, baseSha=sha, git={"name": run["gitName"], "email": run["gitEmail"]},
                              env=conf.get("env") or {}, path=conf.get("path") or [])
         return {"pane": reply["pane"], "cwd": reply["cwd"], "baseSha": sha}
 

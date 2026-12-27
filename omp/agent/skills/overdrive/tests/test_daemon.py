@@ -147,7 +147,7 @@ class DaemonCase(unittest.TestCase):
         self.work_is_on_a_branch, self.usage_fetches = True, 0
         for target, name, fake in ((D, "fetch_usage", self.usage), (D, "git", self.git), (D, "sync_code", lambda ssh: None),
                                    (D, "is_part_of", self.is_part_of),
-                                   (D, "copy_records_home", lambda ssh, run: None), (D, "tern_session_of", lambda pane: "main"),
+                                   (D, "copy_records_home", lambda ssh, run: None),
                                    (advise, "ask", lambda decision, cwd=None: self.advice[decision["id"]])):
             patch = mock.patch.object(target, name, fake)
             patch.start()
