@@ -335,6 +335,22 @@ class ProcessTest(InProcess):
 
 
 class LaunchTest(InProcess):
+    def test_only_a_worker_on_another_machine_commits_without_its_signing_key(self):
+        repo, home = self.make_repo(), os.path.join(self.tmp, "home")
+        os.makedirs(home)
+        locked_key = os.path.join(home, "gpg")
+        with open(locked_key, "w") as f:
+            f.write("#!/bin/sh\nexit 2\n")
+        os.chmod(locked_key, 0o755)
+        with open(os.path.join(home, ".gitconfig"), "w") as f:
+            f.write(f"[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = {locked_key}\n")
+        for on_owners_mac in (False, True):
+            self.node.on_owners_mac = on_owners_mac
+            env = self.node.worker_env({"git": {"name": "A", "email": "a@example.com"}}, {"model": "m"}, "w", self.node.entry("w"), "Login")
+            done = subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "work"], capture_output=True,
+                                  env={**os.environ, **env, "HOME": home})
+            self.assertEqual(done.returncode == 0, not on_owners_mac, done.stderr)
+
     def setUp(self):
         super().setUp()
         self.enter(mock.patch.dict(os.environ, SHELL="/bin/sh", OD_TERN="/nonexistent/tern"))

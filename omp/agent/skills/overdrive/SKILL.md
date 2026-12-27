@@ -16,6 +16,7 @@ The command is `~/dotfiles/omp/agent/skills/overdrive/bin/overdrive`, written as
 1. Get the task list.
    - The owner gave you a list: use his words.
    - The tasks were settled in this chat: write them down as a list. Each task is one line that starts with `- ` and makes sense to somebody who has not read the chat. Include what was decided, the limits he set, and paths or links. Leave out ideas he turned down.
+   - Every point he numbers or lists is its own `- ` line and becomes its own request, also when several points are about the same screen or file. Never fold points together because they might conflict: each worker has its own git worktree, and the orchestrator joins the parts. Repeat what all points share, such as the screen, screenshots and limits, in each line. A point that only explains the others is not a task, so put it into their lines.
    - There are no tasks yet: ask for them. Do not invent any.
 2. Start it in the project's folder:
 
@@ -47,7 +48,7 @@ Nothing lands before it has passed the quality gate, a review by Fable and a che
 
 ## Pass requests on
 
-Send each new request on its own, word for word:
+Send each new request on its own, word for word. A message with several points becomes several requests, split as under "Start a run":
 
 ```bash
 overdrive ask - <<'EOF'

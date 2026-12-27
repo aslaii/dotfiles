@@ -12,8 +12,8 @@ CONFIG = {
     "air": {"name": "This Mac", "ssh": None, "max": 3, "maxRam": 0.88, "maxCpu": 0.9, "extra": 0.0,
             "can": ["local", "mac", "ios", "android", "browser"]},
     "laptop": {"name": "aslaii-laptop", "ssh": "aslaii-laptop", "max": 3, "maxRam": 0.75, "maxCpu": 0.9, "extra": 0.0,
-               "can": ["linux", "browser"]},
-    "pro": {"name": "macbook-pro", "ssh": "JR", "max": 1, "maxRam": 0.75, "maxCpu": 0.6, "extra": 0.4,
+               "can": ["linux", "android", "browser"]},
+    "pro": {"name": "macbook-pro", "ssh": "JR", "max": 2, "maxRam": 0.75, "maxCpu": 0.6, "extra": 0.4,
             "can": ["mac", "ios", "android", "browser"]},
 }
 
@@ -71,9 +71,9 @@ class Placement(unittest.TestCase):
         self.assertEqual(self.choose(live=[big], needs=["local"], heavy=True), (None, "waits for the other big job on This Mac"))
         self.assertEqual(self.choose(live=[big], needs=["local"]), ("air", None))
 
-    def test_macbook_pro_takes_one_worker(self):
-        self.assertEqual(self.choose(wantHost="pro"), ("pro", None))
-        self.assertEqual(self.choose(live=[{"host": "pro"}], wantHost="pro"), (None, "waits for room on macbook-pro"))
+    def test_macbook_pro_takes_two_workers(self):
+        self.assertEqual(self.choose(live=[{"host": "pro"}], wantHost="pro"), ("pro", None))
+        self.assertEqual(self.choose(live=[{"host": "pro"}] * 2, wantHost="pro"), (None, "waits for room on macbook-pro"))
 
     def test_claude_limit(self):
         self.assertEqual(self.choose(model=OPUS, used=0.84), ("air", None))

@@ -46,7 +46,9 @@ Ending your turn means that you are finished or cannot go on. While a build or t
   - `overdrive own pid PID` for a process that keeps running
   - `overdrive own path /tmp/some-folder` for a folder elsewhere
   - `overdrive own worktree PATH` for another git worktree
-- Create your own simulator instead of using one that is already there. Never register, stop, change or delete anything you did not make. The owner's files, processes, simulators, browser windows and branches are off limits.
+- Create your own simulator or emulator instead of using one that is already there, and name its UDID or serial in every command, because other workers run theirs on the same machine. `booted`, or `adb` without `-s`, may reach somebody else's. Start an Android emulator with its own AVD, `-no-window` and a free `-port`, and give a cold boot several minutes. The Linux laptop has memory for one emulator, so there you hold `overdrive lock laptop-emulator` from before the start until yours is shut down.
+- Several workers share this machine, and two big builds at once are slower than one after the other. Hold the machine's build lock during each full app build or long test run, and only then: `overdrive lock "build-$(uname -n | tr 'A-Z.' 'a-z-')"`, and `overdrive unlock` with the same name right after it.
+- Never register, stop, change or delete anything you did not make. The owner's files, processes, simulators, browser windows and branches are off limits.
 
 ## Blocked calls
 

@@ -12,7 +12,7 @@ The owner talks to another session, MAIN. MAIN passes his requests to you word f
 ## How a run goes
 
 1. Read each open request with `overdrive status`. Look at the code just enough to split the work well.
-2. Split it into jobs that can run side by side without touching the same files. Jobs that depend on each other run one after the other.
+2. Split it into jobs that run side by side. Every worker has its own git worktree and branch, so shared files are no reason to put work into one job or into a queue. When jobs would change the same files, see "Several workers on one screen or feature". Only a job that needs the result of another one waits for it.
 3. Start one worker for each job. Workers are full sessions on up to three machines. Never use subagents.
 4. End your turn. overdrive wakes you when a worker finishes, fails, is blocked or goes quiet, when a decision is answered, and when a request comes in. Do not wait, poll or sleep.
 5. When you are woken, read the report, check its proof, and decide the next step: ask for a fix, move the change along its path (see "The path of every code change"), or start the next job.
@@ -61,6 +61,17 @@ The worker knows nothing but its brief. overdrive puts the general rules for wor
 
 A good brief lets the worker finish without asking anything. Give the outcome and the limits, not every step.
 
+## Several workers on one screen or feature
+
+Worktrees keep workers out of each other's way while they work. Conflicts appear only when the branches come together, so plan that moment:
+
+1. **A base worker** goes first, with `--needs local` and all requests of the group in `--for`. It makes only what the parts share: the navigation, the shared types, and one small file for each part, already added to the project file. It commits something that builds, and ends its turn. That is a short job. Do not have it reviewed yet, and do not stop it.
+2. **The part workers** start together, each with `--base od/{run}/<base worker>`. Each one fills in its own file. Name in each brief the files that belong to the others. Something it needs in a shared file goes into its report, unless it is a line or two.
+3. **The base worker joins the parts** when all of them have reported. Tell it with `overdrive say` to run `git merge --no-ff` for each part branch, to solve the conflicts, to make generated files such as `project.pbxproj` again with their generator instead of merging them by hand, and to check the whole in the running product. It must not squash, rebase or cherry-pick the parts, because overdrive then cannot see that they are in.
+4. Only the joined branch takes "The path of every code change". The parts need no review and no landing of their own, so there is one review and one release for the whole group. Stop the part workers after the join.
+
+Split into as many parts as there is real work for, usually two to four. A job that takes one worker a few minutes stays one job, and one job may serve several requests: `--for R1,R2`. Requests that share no files need no base worker and land on their own.
+
 ## Choosing the model
 
 | Job | Model |
@@ -79,7 +90,9 @@ Say what a job needs and let overdrive pick the machine:
 
 - `--needs ios,browser` takes one or more of `local`, `mac`, `linux`, `ios`, `android`, `browser`.
 - `--needs local` keeps the job on the owner's Mac. Use it when the job needs `.env` files or any other file that is not in git, because other machines only get the repository.
-- `--heavy` marks big builds, simulators and long test runs. Each machine takes one heavy job at a time.
+- `ios` runs on the two Macs. `android` runs on all three machines, so leave the Macs to iOS work when there is any. Work without a simulator, such as a server, a website or plain tests, needs no `ios` or `android` and can go to the laptop.
+- Each worker makes its own simulator or emulator, so several of them run at once, also on one machine.
+- `--heavy` keeps every other heavy job off the machine until the worker has ended. Use it only when nearly the whole job is load, such as a release build or a long test suite. A job that writes code and builds now and then is not heavy, also when it uses a simulator: workers take turns for their builds.
 - `--host KEY` picks a machine yourself. Use it only when there is a real reason.
 - `--no-repo` is for jobs that need no code, such as research.
 - `--docs` is for jobs about documentation. Only these may add new `.md` files; every other worker is blocked from it.
@@ -100,9 +113,9 @@ The codebase is the biggest input of every agent that comes later, so only good 
 
 All of this counts for one exact commit. After any new commit the gate, the verdict and the live check have to be done again, also when an earlier version has landed already. So collect all findings first and let the author fix them in one go.
 
-Use `overdrive land` for all landing. Do not write a brief that asks anyone to merge or push.
+Use `overdrive land` for all landing. Do not write a brief that asks anyone to push, or to merge into the target branch. Joining parts on a base worker's branch is fine.
 
-When a job builds on a change that has not landed yet, start it with `--base od/{run}/<worker>`. It can land only when the change below it has landed or has passed all its own checks at the commit the job started from. So let that change pass its checks first, and start the job after that.
+When a job builds on a change that has not landed yet, start it with `--base od/{run}/<worker>`. If it is to land on its own, it can do so only when the change below it has landed or has passed all its own checks at the commit the job started from. So let that change pass its checks first, and start the job after that. Parts that are joined again do not wait for this.
 
 ## Keeping the codebase good
 

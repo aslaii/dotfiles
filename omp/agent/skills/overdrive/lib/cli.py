@@ -667,7 +667,7 @@ def check_host(host):
         node = subprocess.Popen(check_command(host), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True)
         limit = threading.Timer(CHECK_TIMEOUT, node.kill)
         limit.start()
-        reply = ask_node(node, {"id": 1, "op": "check", "ios": "ios" in host["can"]})
+        reply = ask_node(node, {"id": 1, "op": "check", "ios": "ios" in host["can"], "remote": bool(host["ssh"])})
         limit.cancel()
         end_node(node)
         if reply and reply["ok"]:
@@ -989,11 +989,22 @@ def what_keeps_open(store, run, request_id, no_code):
     docs = store.all("landed")
     landed = [w for w in branches if landing.counts_as_landed(docs.get(w["name"]), w)]
 
+    def was_joined_into(w, x):
+        head, joined, start = w.get("head"), x.get("head"), x.get("baseSha")
+        was_there_at_the_start = landing.is_part_of(run["repo"], head, start)
+        return bool(start) and landing.is_part_of(run["repo"], head, joined) and not was_there_at_the_start
+
+    def was_checked_as_part_of_a_landed_change(w):
+        return any(was_joined_into(w, x) and not landing.ready(store, x["name"]) for x in landed)
+
     def came_along_after_its_own_checks(w):
         came_along = any(landing.is_part_of(run["repo"], w.get("head"), x.get("head")) for x in landed)
         return came_along and not landing.ready(store, w["name"])
 
-    return ([not_landed_text(w, docs.get(w["name"])) for w in branches if w not in landed and not came_along_after_its_own_checks(w)]
+    def is_covered(w):
+        return w in landed or was_checked_as_part_of_a_landed_change(w) or came_along_after_its_own_checks(w)
+
+    return ([not_landed_text(w, docs.get(w["name"])) for w in branches if not is_covered(w)]
             + [f"nobody used the result of {w['name']}, have it checked with `overdrive live`" for w in landed if not store.get("live", w["name"])])
 
 

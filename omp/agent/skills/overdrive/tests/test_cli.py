@@ -579,6 +579,25 @@ class LandTest(RunTest):
         self.store.put("landed", "login-2", {"worker": "login-2", "state": "merged"})
         self.close()
 
+    def test_parts_joined_into_a_landed_change_need_no_checks_of_their_own(self):
+        base_branch = f"od/{self.run_id}/login"
+        self.start("part", "--for", "R1", "--base", base_branch)
+        self.finish_branch("part", base=self.head)
+        self.git("checkout", "-q", base_branch)
+        joined = self.commit("join")
+        self.store.update("worker", "login", head=joined, commits=2)
+        self.pass_all_checks("login", joined)
+        self.store.put("landed", "login", {"worker": "login", "state": "merged", "head": joined})
+        self.assertIn("part is not landed", self.close(code=1))
+
+        self.git("merge", "-q", "--no-ff", "-m", "bring in the part", f"od/{self.run_id}/part")
+        joined = self.git("rev-parse", "HEAD")
+        self.store.update("worker", "login", head=joined, commits=4)
+        self.store.update("landed", "login", head=joined)
+        self.assertIn("part is not landed", self.close(code=1))
+        self.pass_all_checks("login", joined)
+        self.close()
+
     def test_a_fix_after_the_landing_has_to_land_too(self):
         self.pass_all_checks("login", self.head)
         self.store.put("landed", "login", {"worker": "login", "state": "merged", "head": self.head})

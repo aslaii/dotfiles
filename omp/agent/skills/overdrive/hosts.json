@@ -1,5 +1,5 @@
 {
   "air": {"name": "This Mac", "ssh": null, "max": 3, "maxRam": 0.88, "maxCpu": 0.9, "extra": 0.0, "can": ["local", "mac", "ios", "android", "browser"]},
-  "laptop": {"name": "aslaii-laptop", "ssh": "aslaii-laptop", "max": 3, "maxRam": 0.75, "maxCpu": 0.9, "extra": 0.0, "can": ["linux", "browser"]},
-  "pro": {"name": "macbook-pro", "ssh": "JR", "max": 1, "maxRam": 0.75, "maxCpu": 0.6, "extra": 0.4, "can": ["mac", "ios", "android", "browser"]}
+  "laptop": {"name": "aslaii-laptop", "ssh": "aslaii-laptop", "max": 3, "maxRam": 0.75, "maxCpu": 0.9, "extra": 0.0, "can": ["linux", "android", "browser"]},
+  "pro": {"name": "macbook-pro", "ssh": "JR", "max": 2, "maxRam": 0.75, "maxCpu": 0.6, "extra": 0.4, "can": ["mac", "ios", "android", "browser"]}
 }

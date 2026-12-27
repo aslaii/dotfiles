@@ -804,7 +804,8 @@ class Node:
         while not self.halt.is_set():
             try:
                 if time.time() >= look_again_at:
-                    self.commits_work, look_again_at = can_commit(), time.time() + COMMIT_CHECK_EVERY_S
+                    signs_nothing_here = not self.on_owners_mac
+                    self.commits_work, look_again_at = signs_nothing_here or can_commit(), time.time() + COMMIT_CHECK_EVERY_S
                 if not MAC:
                     ticks = self.read_linux_cpu(ticks)
                 self.read_ram()
@@ -1007,6 +1008,9 @@ class Node:
                 env[f"GIT_AUTHOR_{key}"] = env[f"GIT_COMMITTER_{key}"] = value
         if self.on_owners_mac and m.get("repo"):
             env["OD_REPO"] = m["repo"]
+        if not self.on_owners_mac:
+            # The commits carry the owner's name, so the signing key of another machine must not sign them.
+            env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="false")
         if entry["branch"]:
             env.update(OD_BRANCH=entry["branch"], OD_BASE=entry["base"])
         if doc.get("docs") is True:
@@ -1336,8 +1340,9 @@ class Node:
 
     def op_check(self, m):
         checks = [("Disk space", self.check_disk), ("Memory", self.check_ram), ("omp", self.check_omp),
-                  ("Tern", self.check_tern), ("Model logins", self.check_logins), ("Power", self.check_power),
-                  ("Commits", self.check_commits)]
+                  ("Tern", self.check_tern), ("Model logins", self.check_logins), ("Power", self.check_power)]
+        if not m.get("remote"):
+            checks.append(("Commits", self.check_commits))
         if MAC:
             checks += [("Keychain", self.check_keychain), ("Stays awake", self.check_awake)]
         if m.get("ios"):
