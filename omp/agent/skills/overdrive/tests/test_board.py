@@ -330,6 +330,12 @@ class SeveralRunsTest(RunTest):
         shown = words_in(board.View(board.merge({"p": board.snapshot(store)}), HOSTS).tree())
         self.assertEqual(shown.count("Judge both"), 1)
 
+    def test_a_helper_on_two_tasks_does_not_change_their_titles(self):
+        store = self.second_run()
+        store.put("worker", "join", {"name": "join", "title": "Join both", "role": "worker", "state": "running", "requests": ["R1", "R2"]})
+        view = board.View(board.merge({"p": board.snapshot(store)}), HOSTS)
+        self.assertEqual([view.task_title(view.data["request"][f"p/{id}"]) for id in ("R1", "R2")], ["Save the right price", "Rename the export button"])
+
     def test_shell_code_is_not_shown_as_progress(self):
         store = self.second_run()
         store.update("worker", "price", tool={"name": "bash", "intent": "cd $TMPDIR; make"})

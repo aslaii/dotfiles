@@ -459,9 +459,11 @@ class View:
         return [w for w in self.of_run("worker", task["run"]) if task["key"] in self.task_keys(w) and w.get("state") in states]
 
     def task_title(self, task):
-        """The title of the one worker that writes the task, because the owner's words can be very long."""
-        authors = [w for w in self.of_run("worker", task["run"]) if task["key"] in self.task_keys(w) and w.get("role", "worker") == "worker"]
-        return title_of(authors[0]) if len(authors) == 1 else (task.get("text") or "").strip().partition("\n")[0]
+        """The title of the first worker that writes only this task, because the owner's words can be very long."""
+        for w in self.of_run("worker", task["run"]):
+            if self.task_keys(w) == [task["key"]] and w.get("role", "worker") == "worker":
+                return title_of(w)
+        return (task.get("text") or "").strip().partition("\n")[0]
 
     def tasks_in_work(self, tasks):
         """Tasks that the same workers do right now share one entry."""
