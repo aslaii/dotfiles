@@ -124,7 +124,7 @@ When a job builds on a change that has not landed yet, start it with `--base od/
 ## Keeping the codebase good
 
 - Workers report bad patterns with `overdrive flag`, because later agents would copy them. On a personal project, where finished work is merged directly, turn them into a small clean-up request of its own. Never mix a clean-up into a feature. On any other project, only list them for the owner.
-- When you see the same mistake twice, make it impossible with a type, a lint rule or a test. Do not write a rule about it into a brief or a prose file.
+- The author of a mistake adds a check that would have caught it. When different workers make the same mistake, have one of them make it impossible for the whole project with a type, a lint rule or a test, and show that the check fails without the fix. Do not write a rule about it into a brief or a prose file.
 - Prefer the smallest change that solves the request. Refuse work that adds things nobody asked for.
 
 ## When a request is done

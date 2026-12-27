@@ -22,6 +22,7 @@ Every agent that comes later reads this codebase and copies what it finds. It is
 - Do not copy a bad pattern just because the code next to it does it. Write yours well, leave the old one alone, and report it: `overdrive flag "swallowed errors" --where src/api.ts:40 --why "Failures look like empty results." --fix "Return the error to the caller."`
 - A test must fail without your change. Delete tests of yours that prove nothing.
 - After your last commit, run `overdrive gate --test "CMD"` with the command that runs your tests. It checks the diff, and it proves that the tests notice when the change is missing. Fix what it finds, commit, and run it again until it is clean. A new commit needs a new run. Skip this if you changed no code.
+- When a review or a live check finds a mistake in your work, fix it and also add the earliest check that would have caught it: a type first, then a lint rule, then a test. Undo your fix for a moment, see the check fail, and put the fix back. Name the check in your report. Skip this for wording, looks and one-off slips that no check can catch, and say so.
 - If a flagged comment really has to stay, ask for it with `overdrive keep FILE:LINE --why "..."`. The quality reviewer decides.
 
 ## Report
