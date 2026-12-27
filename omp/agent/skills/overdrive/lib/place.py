@@ -35,7 +35,8 @@ def choose(worker, hosts, workers, config, claude_used, claude_back_s=None):
             return None, f"waits for {names(measured, config)}: git there asks for the passphrase of its signing key"
         measured = committing
 
-    living = {k: [w for w in workers.values() if w.get("host") == k and w["state"] in LIVE and w["name"] != ORCHESTRATOR]
+    never_blocks = (ORCHESTRATOR, worker.get("lands"))
+    living = {k: [w for w in workers.values() if w.get("host") == k and w["state"] in LIVE and w["name"] not in never_blocks]
               for k in measured}
     roomy = [k for k in measured if len(living[k]) < config[k]["max"]
              and hosts[k]["ram"] < config[k]["maxRam"] and hosts[k]["cpu"] < config[k]["maxCpu"]]
