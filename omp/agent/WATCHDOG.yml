@@ -5,6 +5,7 @@ instructions: |
 
 advisors:
   - name: Guard
+    model: stencil/meta/muse-glimmer-1.5:medium # reads the whole session every turn, so it stays on a free model
     reviewMode: turn
     maxNotesPerUpdate: 1
     tools: [read, grep]
