@@ -29,6 +29,11 @@ def run_dir(run):
     return os.path.join(RUNS, run)
 
 
+def tern_path():
+    app = "/Applications/Tern.app/Contents/MacOS/tern"
+    return os.environ.get("OD_TERN") or (app if os.path.exists(app) else os.path.expanduser("~/.local/bin/tern"))
+
+
 def open_store(run):
     return Store(os.path.join(run_dir(run), "state.db"))
 

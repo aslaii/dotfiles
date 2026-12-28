@@ -310,14 +310,9 @@ def end_processes(find):
     return asked, still_alive(asked)
 
 
-def tern_path():
-    app = "/Applications/Tern.app/Contents/MacOS/tern"
-    return os.environ.get("OD_TERN") or (app if os.path.exists(app) else os.path.expanduser("~/.local/bin/tern"))
-
-
 def tern(*args):
     try:
-        r = run(tern_path(), *map(str, args), timeout=20)
+        r = run(C.tern_path(), *map(str, args), timeout=20)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise OpError(f"Tern does not answer on this machine. Open the Tern app there. ({e})")
     if r.returncode != 0:
@@ -1407,8 +1402,8 @@ class Node:
 
     @staticmethod
     def check_tern():
-        if not os.path.exists(tern_path()):
-            return False, f"Tern is not installed at {tern_path()}. Install the Tern app there."
+        if not os.path.exists(C.tern_path()):
+            return False, f"Tern is not installed at {C.tern_path()}. Install the Tern app there."
         try:
             tern_sessions()
         except OpError as e:

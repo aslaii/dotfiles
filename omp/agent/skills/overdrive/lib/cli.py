@@ -6,7 +6,7 @@ from common import (CLAUDE_HOLD, FABLE, FABLE_ROLES, GATES, LIVE, MODELS, ORCHES
                     model_label, open_store, run_dir, slug, span)
 from store import now_iso
 
-TERN = os.environ.get("OD_TERN") or "/Applications/Tern.app/Contents/MacOS/tern"
+TERN = common.tern_path()
 THIS_MAC = "air"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
 UDID = re.compile(r"[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
