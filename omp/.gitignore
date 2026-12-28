@@ -4,6 +4,7 @@
 !README.md
 !agent/
 !agent/config.yml
+!agent/WATCHDOG.yml
 !agent/agents/
 !agent/agents/*.md
 !agent/skills/

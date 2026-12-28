@@ -514,6 +514,7 @@ main() {
 
     local omp_root="${HOME}/.omp" agent skill manifest
     link_file "${DOTFILES_DIR}/omp/agent/config.yml" "${omp_root}/agent/config.yml"
+    link_file "${DOTFILES_DIR}/omp/agent/WATCHDOG.yml" "${omp_root}/agent/WATCHDOG.yml"
     for agent in "${DOTFILES_DIR}"/omp/agent/agents/*.md; do
       [[ -f "$agent" ]] || continue
       link_file "$agent" "${omp_root}/agent/agents/$(basename "$agent")"
