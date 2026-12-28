@@ -28,7 +28,7 @@ This split is on trial from 2026-12-28 for one week:
 | `second_opinion` (`fable`), only when asked for by name | `anthropic/claude-fable-5-2:high` | Claude Max |
 | `verify` (`verifier`) | `anthropic/claude-opus-5-6:low` | Claude Max |
 | `vision`, `research` (`researcher`) | `antigravity-cli/gemini-4-neon:medium` | Antigravity |
-| Final advisor of the overdrive orchestrator, in `agent/skills/overdrive/overlay-orchestrator.yml` | `antigravity-cli/gemini-4-neon:high` | Antigravity |
+| Final advisor of the overdrive orchestrator, in `overlay-orchestrator.yml` of the private repo `aslaii/overdrive` | `antigravity-cli/gemini-4-neon:high` | Antigravity |
 | `advisor` (Guard and Final, in `agent/WATCHDOG.yml`) | `stencil/meta/muse-glimmer-1.5:medium` | Stencil |
 | `smol` (`scout`), `tiny`, `commit`, `memory` | `stencil/meta/muse-glimmer-1.5:low` | Stencil |
 

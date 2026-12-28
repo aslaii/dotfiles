@@ -1,3 +1,0 @@
-# Loaded after overlay.yml, for the orchestrator only. WATCHDOG.yml pins Guard to Glimmer, so this reaches Final alone.
-modelRoles:
-  advisor: antigravity-cli/gemini-4-neon:high

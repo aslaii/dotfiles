@@ -522,7 +522,10 @@ main() {
     for skill in "${DOTFILES_DIR}"/omp/agent/skills/*; do
       link_file "$skill" "${omp_root}/agent/skills/$(basename "$skill")"
     done
-    link_file "${DOTFILES_DIR}/omp/agent/skills/overdrive/ext/overdrive-main.js" "${omp_root}/agent/extensions/overdrive-main.js"
+    if [[ ! -e "${HOME}/.overdrive/current" ]]; then
+      gh api repos/aslaii/overdrive/contents/install.sh -H "Accept: application/vnd.github.raw" | sh \
+        || log "overdrive is not installed: it needs Tern and a gh login that can read aslaii/overdrive."
+    fi
     for rule in "${DOTFILES_DIR}"/omp/agent/rules/*.md; do
       [[ -f "$rule" ]] || continue
       link_file "$rule" "${omp_root}/agent/rules/$(basename "$rule")"
