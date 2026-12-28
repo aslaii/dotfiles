@@ -25,7 +25,9 @@ OpenCode Go as a fallback:
 | `fast_worker` (`sonic`) | `anthropic/claude-sonnet-5-6:low` | Claude Max |
 | `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-opus-5-6:low` | Claude Max |
 | `second_opinion` (`fable`), only when asked for by name | `anthropic/claude-fable-5-2:high` | Claude Max |
-| `verify` (`verifier`), `vision`, `research` (`researcher`) | `antigravity-cli/gemini-4-neon:high` | Antigravity |
+| `verify` (`verifier`) | `anthropic/claude-opus-5-6:low` | Claude Max |
+| `vision`, `research` (`researcher`) | `stencil/meta/muse-glimmer-1.5:medium` | Stencil |
+| Final advisor of the overdrive orchestrator, in `agent/skills/overdrive/overlay-orchestrator.yml` | `antigravity-cli/gemini-4-neon:high` | Antigravity |
 | `advisor` (Guard and Final, in `agent/WATCHDOG.yml`) | `stencil/meta/muse-glimmer-1.5:medium` | Stencil |
 | `smol` (`scout`), `tiny`, `commit`, `memory` | `stencil/meta/muse-glimmer-1.5:low` | Stencil |
 
@@ -38,6 +40,12 @@ OpenCode Go as a fallback:
   OpenCode Go runs only `deepseek-v4.1-flash` (V4.1 Flash 1214).
 - `task.capEffortAtParent` and `task.enableEffort` are off. Otherwise a `medium`
   main session, or a per-spawn hint, would change those levels.
+- Neon has a small 5-hour limit, and advisors on every session used 55 % of it in two
+  hours on 2026-12-28. So only the overdrive orchestrator uses it: as its Final advisor,
+  and as the second adviser when a run settles a decision without the owner. Do not add
+  it to `modelRoles` or `retry.fallbackChains`.
+- Guard rereads the whole session every turn, so `WATCHDOG.yml` pins it to Muse Glimmer,
+  which is free.
 - `task.agentModelOverrides` is the single place agents get their model; agent
   files carry no `model:` line.
 - `task.prewalk` is off, so subagents never hand edits to the `smol` model.

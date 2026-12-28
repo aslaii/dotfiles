@@ -49,10 +49,10 @@ modelRoles:
   task: anthropic/claude-opus-5-6:medium
   fast_worker: anthropic/claude-sonnet-5-6:low
   review: anthropic/claude-opus-5-6:low
-  verify: antigravity-cli/gemini-4-neon:high
-  vision: antigravity-cli/gemini-4-neon:high
+  verify: anthropic/claude-opus-5-6:low
+  vision: stencil/meta/muse-glimmer-1.5:medium
   advisor: stencil/meta/muse-glimmer-1.5:medium
-  research: antigravity-cli/gemini-4-neon:high
+  research: stencil/meta/muse-glimmer-1.5:medium
   smol: stencil/meta/muse-glimmer-1.5:low
   tiny: stencil/meta/muse-glimmer-1.5:low
   commit: stencil/meta/muse-glimmer-1.5:low
@@ -110,15 +110,15 @@ retry:
     plan: []
     second_opinion: []
     planner:
-      - antigravity-cli/gemini-4-neon:high
+      - opencode-go/deepseek-v4.1-flash:high
     review:
-      - antigravity-cli/gemini-4-neon:high
+      - opencode-go/deepseek-v4.1-flash:high
     slow:
-      - antigravity-cli/gemini-4-neon:high
+      - opencode-go/deepseek-v4.1-flash:high
     verify:
-      - anthropic/claude-opus-5-6:low
+      - stencil/meta/muse-glimmer-1.5:high
     task:
-      - antigravity-cli/gemini-4-neon:high
+      - opencode-go/deepseek-v4.1-flash:high
     fast_worker:
       - stencil/meta/muse-glimmer-1.5:low
     vision:
