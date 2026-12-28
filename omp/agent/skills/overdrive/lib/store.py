@@ -64,7 +64,7 @@ class Store:
         self.db.execute("delete from docs where kind=? and id=?", (kind, id))
 
     def event(self, type, who=None, text="", feed=False, **body):
-        """Append to the run's log. `feed` events also reach MAIN through `overdrive feed`."""
+        """Append to the run's log. `feed` events also reach MAIN, through ext/overdrive-main.js."""
         cur = self.db.execute("insert into events(ts, type, who, text, feed, body) values(?,?,?,?,?,?)",
                               (now_iso(), type, who, text, int(feed), json.dumps(body)))
         return cur.lastrowid
@@ -74,6 +74,9 @@ class Store:
         rows = self.db.execute("select seq, ts, type, who, text, body from events where seq>? and feed>=? order by seq desc limit ?",
                                (after, int(feed), limit)).fetchall()
         return [{"seq": s, "ts": ts, "type": t, "who": w, "text": x, **json.loads(b)} for s, ts, t, w, x, b in reversed(rows)]
+
+    def unread_feed(self):
+        return self.events(after=self.get("cursor", "feed", {"seq": 0})["seq"], feed=True)
 
     def version(self):
         """Changes whenever another connection has written."""

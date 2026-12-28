@@ -117,6 +117,7 @@ OWNED_WORDS = {"pid": ("process", "processes"), "simulator": ("simulator", "simu
 EVENT_ICONS = {"worker_started": ("play", "accent"), "worker_crashed": ("warn", "warning"), "worker_back": ("repeat", "info"),
                "worker_failed": ("x-circle", "error"), "worker_ended": ("check", "success"), "turn_ended": ("check", "muted"),
                "turn_failed": ("warn", "warning"), "approval": ("lock", "warning"), "blocked_call": ("lock", "warning"), "quiet": ("clock", "warning"),
+               "stalled": ("clock", "warning"), "check_in": ("message", "info"),
                "message": ("message", "muted"), "gate": ("shield", "muted"), "verdict": ("scale", "muted"), "live": ("eye", "info"),
                "flag": ("bug", "warning"), "landed": ("merge", "success"), "news": ("newspaper", "info"), "abandoned": ("x", "muted"),
                "delivery_failed": ("warn", "warning"), "decision_open": ("help", "warning"), "decision_answered": ("check", "success"), "answer": ("check", "success"),
@@ -129,9 +130,9 @@ PLAIN_EVENT_ICON = ("info", "muted")
 KINDS_OF_EVENTS = {"work": ("Work", "accent"), "decision": ("Decisions", None), "check": ("Checks", "success"), "problem": ("Problems", "warning"),
                    "message": ("Messages", "muted")}
 SHOWN_EVENTS = {"all": "All", **{id: label for id, (label, _) in KINDS_OF_EVENTS.items()}}
-EVENT_KINDS = {"message": "message", "news": "message", **dict.fromkeys(("gate", "verdict", "live"), "check"),
+EVENT_KINDS = {"message": "message", "news": "message", "check_in": "message", **dict.fromkeys(("gate", "verdict", "live"), "check"),
                **dict.fromkeys(("decision_open", "decision_answered", "answer", "allow", "deny"), "decision"),
-               **dict.fromkeys(("worker_crashed", "worker_failed", "turn_failed", "approval", "blocked_call", "quiet", "flag", "delivery_failed",
+               **dict.fromkeys(("worker_crashed", "worker_failed", "turn_failed", "approval", "blocked_call", "quiet", "stalled", "flag", "delivery_failed",
                                 "host_offline", "limit_paused", "kept"), "problem")}
 SHELL_CODE = re.compile(r"[$;|&=<>]|://")
 TICKET = re.compile(r"([A-Z]{2,}-\d+)\b[\s,:]*(.*)", re.S)

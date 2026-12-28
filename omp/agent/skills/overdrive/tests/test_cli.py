@@ -186,7 +186,7 @@ class UpTest(RunTest):
 
         self.assertIn("uncommitted changes in 1 files", said)
         self.assertIn(run["landing"]["why"], said)
-        self.assertEqual(said.strip().splitlines()[-1].strip(), f"overdrive feed --run {self.run_id}")
+        self.assertIn(["keep-awake", str(MAIN_PANE), "on"], self.tern_calls())
 
     def test_landing_can_be_chosen(self):
         self.up("--landing", "local")
@@ -367,22 +367,30 @@ class OwnerTest(RunTest):
         self.assertEqual(self.store.get("decision", "D1")["state"], "open")
         self.assertEqual(self.run_doc()["state"], "active")
 
-    def test_feed_prints_each_event_once_across_restarts(self):
-        self.store.event("news", "orchestrator", "First\nnews", feed=True)
-        self.store.event("start", "login", "Only for the log")
-        first = self.background("feed")
-        self.assertEqual(first.stdout.readline(), "OVERDRIVE First news\n")
-        wait_for(lambda: self.store.get("cursor", "feed"))
-        first.kill()
-        first.wait()
+    def unread(self):
+        return [e["text"] for e in json.loads(self.cli("feed", "--unread"))["events"]]
 
+    def test_news_stays_unread_until_main_has_told_it(self):
+        self.store.event("news", "orchestrator", "First news", feed=True)
+        self.store.event("start", "login", "Only for the log")
+        self.assertEqual(self.unread(), ["First news"])
+        self.assertEqual(self.unread(), ["First news"])
+        seen = self.store.events(feed=True)[-1]["seq"]
         self.store.event("news", "orchestrator", "Second news", feed=True)
-        second = self.background("feed")
-        self.assertEqual(second.stdout.readline(), "OVERDRIVE Second news\n")
-        self.store.update("run", "run", state="done")
+        self.cli("feed", "--seen", str(seen))
+        self.assertEqual(self.unread(), ["Second news"])
+
+    def test_main_stops_asking_only_when_the_end_of_the_run_was_told(self):
+        pointer = os.path.join(self.home, "mains", "main-1")
+        self.assertEqual(read(pointer), self.run_id)
         self.store.event("run_ended", None, "The run is over", feed=True)
-        self.assertEqual(second.stdout.read(), "OVERDRIVE The run is over\n")
-        self.assertEqual(second.wait(10), 0)
+        self.store.update("run", "run", state="done")
+        ask = ("feed", "--run", self.run_id)
+        self.assertEqual(len(json.loads(self.cli(*ask, "--unread"))["events"]), 1)
+        self.assertTrue(os.path.exists(pointer))
+        self.cli(*ask, "--seen", str(self.store.events(feed=True)[-1]["seq"]))
+        self.cli(*ask, "--unread")
+        self.assertFalse(os.path.exists(pointer))
 
     def test_report(self):
         for text in ("Fix the login page", "Add dark mode", "Paint it green"):

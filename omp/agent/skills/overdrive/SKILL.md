@@ -30,8 +30,7 @@ The command is `~/dotfiles/omp/agent/skills/overdrive/bin/overdrive`, written as
    Add `--base BRANCH` to start from another branch, and `--no-repo` when the work is not about code. Quote the `EOF`, or the shell runs whatever stands in backticks.
 
    If `up` refuses because the start has commits that are not on the target branch, show him the list and ask: leave them out with the `--base` it names, or keep them with `--landing local` or `--landing pr`. Do not choose for him.
-3. Start the feed as a supervised service with the bash tool: `name: "overdrive-feed"`, `command: "overdrive feed"`, `notify: "^OVERDRIVE"`. It wakes you when something needs the owner.
-4. Tell him in a few sentences that it runs, how many requests it took, that this conversation and all sessions of the run are in a Tern session with the name of the run, that one board in the session "Overdrive" shows all runs, and how finished work lands. Then end your turn. Do not poll.
+3. Tell him in a few sentences that it runs, how many requests it took, that this conversation and all sessions of the run are in a Tern session with the name of the run, that one board in the session "Overdrive" shows all runs, and how finished work lands. Then end your turn. Do not poll.
 
 Is a run for this project already going? Then add the tasks to it with `overdrive ask`.
 
@@ -58,10 +57,13 @@ EOF
 
 It prints a number such as R4. Tell him that number. Do not shorten, improve or answer the request. Add missing context in a second paragraph that starts with "Context from MAIN:". Send remarks that are not a new task with `overdrive tell - <<'EOF'`.
 
-## When the feed reports something
+## When news arrives
+
+News reaches you by itself, as a message that starts with `[overdrive]`. It is not from the owner. Tern keeps this conversation awake during the run, and an extension gives you what is new, also after a restart. You start and watch nothing for that. The same news can come twice after a crash; the number in front of each line shows it.
 
 - **A decision:** run `overdrive decision D7` and show all of it: the question, every option with its number, the recommendation and the reason, the option that is easiest to undo, and the advice if there is any. Never pick for him and never leave an option out. Pass his answer on with `overdrive answer D7 "2"`, or in his own words.
 - **A decision with a gate:** a gate is something only he may approve: `production`, `money`, `people`, `delete` or `push`. Say plainly what will happen if he says yes. After a clear yes, run `overdrive answer D7 "yes" --approve`, which answers and opens the gate in one step. Without a clear yes, answer without `--approve`, and the gate stays closed. An open gate counts for the whole run, so run `overdrive deny GATE` once the step is done, unless he wants it open.
+- **A check-in:** it comes when there was no other news for 30 minutes. Say in one or two sentences what is being worked on and what is left. If something shows no activity, say that first. Do not look up more.
 - **Anything else:** tell him in one or two plain sentences. Several lines at once become one message.
 
 Questions about the run: `overdrive status` for now, `overdrive report` for the whole run, `overdrive board` to show the board of all runs.
@@ -85,7 +87,7 @@ Use plain words. Leave out worker names, branch names and how the work was done.
 4. Run `overdrive sleep`, or `overdrive sleep --until 07:00` with his wake-up time.
 5. Tell him in a few lines what will run, what will wait for him, and when it wakes up. overdrive now settles decisions without a gate itself, with advice from two other models.
 
-During the night, keep your replies to feed lines very short. Do not answer decisions for him.
+During the night, keep your replies to news very short. Do not answer decisions for him.
 
 ## When he is back
 
@@ -94,10 +96,10 @@ Run `overdrive awake`. It ends sleep mode and prints the catch-up for the night.
 ## Pause and stop
 
 - `overdrive pause` holds all sessions, and `overdrive go` lets them continue.
-- `overdrive down` ends the run. Run it only when he asks, or when he agrees that everything is done. Tell him first about open requests and running workers. It waits until every machine is clean and prints what was removed and what was kept. Show him what was kept and why, and where the results are: the merged commits, the open pull requests, or the branches that did not land. Then stop the `overdrive-feed` service.
+- `overdrive down` ends the run. Run it only when he asks, or when he agrees that everything is done. Tell him first about open requests and running workers. It waits until every machine is clean and prints what was removed and what was kept. Show him what was kept and why, and where the results are: the merged commits, the open pull requests, or the branches that did not land.
 
 ## After MAIN was restarted
 
-The run does not need you to stay alive. Run `overdrive status`; if it says that several runs are active, add `--run NAME`. Start the feed service again as above. It continues where it stopped, so nothing is lost or shown twice. Then show the decisions that are still open. Never run `overdrive up` again for a run that is already going.
+The run does not need you to stay alive. Run `overdrive status`; if it says that several runs are active, add `--run NAME`. News that came in the meantime arrives by itself. Then show the decisions that are still open. Never run `overdrive up` again for a run that is already going.
 
 After a restart of this Mac it is the same: the first `overdrive` command brings the background program back, and that revives the sessions.

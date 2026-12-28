@@ -522,6 +522,7 @@ main() {
     for skill in "${DOTFILES_DIR}"/omp/agent/skills/*; do
       link_file "$skill" "${omp_root}/agent/skills/$(basename "$skill")"
     done
+    link_file "${DOTFILES_DIR}/omp/agent/skills/overdrive/ext/overdrive-main.js" "${omp_root}/agent/extensions/overdrive-main.js"
     for rule in "${DOTFILES_DIR}"/omp/agent/rules/*.md; do
       [[ -f "$rule" ]] || continue
       link_file "$rule" "${omp_root}/agent/rules/$(basename "$rule")"

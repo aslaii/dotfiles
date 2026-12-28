@@ -872,7 +872,7 @@ class ProtocolTest(Base):
             return {"block": 12, "sessions": []}
         with mock.patch.object(N, "tern", tern), mock.patch.object(N, "focused_block", side_effect=[OWNERS_BLOCK, 11]):
             N.open_block("Work", "/tmp", ["true"], "Login page")
-        self.assertEqual([c for c in calls if c != "ls"], ["new", "rename"])
+        self.assertEqual([c for c in calls if c != "ls"], ["new", "rename", "keep-awake"])
 
     def test_an_unreachable_tern_is_a_clear_error(self):
         self.env["OD_TERN"] = "/nonexistent/tern"

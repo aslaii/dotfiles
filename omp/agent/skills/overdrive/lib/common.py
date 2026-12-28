@@ -34,6 +34,11 @@ def tern_path():
     return os.environ.get("OD_TERN") or (app if os.path.exists(app) else os.path.expanduser("~/.local/bin/tern"))
 
 
+def main_file(session):
+    """Names the run whose news this session gets; ext/overdrive-main.js looks for it."""
+    return os.path.join(HOME, "mains", session)
+
+
 def open_store(run):
     return Store(os.path.join(run_dir(run), "state.db"))
 

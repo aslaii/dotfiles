@@ -386,6 +386,8 @@ def open_block(session, cwd, command, title):
         tern("rename", block, title)
         if owner_looks_at and focused_block() == block:
             tern("focus", owner_looks_at)
+    with contextlib.suppress(OpError):
+        tern("keep-awake", block, "on")
     return block
 
 

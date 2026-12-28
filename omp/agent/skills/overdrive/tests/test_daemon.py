@@ -164,12 +164,14 @@ class DaemonCase(unittest.TestCase):
             "repo": {"path": f"/home/a/.omp/overdrive/runs/{self.run_id}/repo.git"}, "launch": {"pane": 7, "cwd": "/w"},
             "collect": {"head": "h" * 40, "ahead": 2, "dirty": False}, "clean": {"removed": ["worktree"], "kept": []},
             "finish": {"removed": ["folder"], "kept": []}}
-        self.advice = {}
+        self.advice, self.woken, self.notifications = {}, [], []
         self.on_target, self.before_the_work, self.no_network = {"d" * 40}, set(), False
         self.work_is_on_a_branch, self.usage_fetches = True, 0
         for target, name, fake in ((D, "fetch_usage", self.usage), (D, "git", self.git), (D, "sync_code", lambda ssh: None),
                                    (D, "is_part_of", self.is_part_of),
                                    (D, "copy_records_home", lambda ssh, run: None),
+                                   (D, "wake_pane", self.woken.append),
+                                   (D, "notify_owner", lambda title, text: self.notifications.append(text)),
                                    (advise, "ask", lambda decision, cwd=None: self.advice[decision["id"]])):
             patch = mock.patch.object(target, name, fake)
             patch.start()
@@ -275,6 +277,103 @@ class DaemonCase(unittest.TestCase):
 
     def feed(self):
         return [e["text"] for e in self.store.events(feed=True)]
+
+
+class KeepingTheOwnerUpToDate(DaemonCase):
+    def setUp(self):
+        super().setUp()
+        self.running(BOSS, "a", requests=["R1"])
+        self.store.add("request", "R", {"text": "login", "state": "working"})
+
+    def told(self):
+        self.store.put("cursor", "feed", {"seq": self.store.events()[-1]["seq"]})
+
+    def works(self, name="a"):
+        self.inbox(name, {"kind": "tool", "name": "bash", "intent": "Running the tests"})
+
+    def busy_for(self, minutes, told=True):
+        for _ in range(minutes // 10):
+            self.time += 600
+            self.works()
+            self.step()
+            if told:
+                self.told()
+
+    def test_a_check_in_comes_every_half_hour_without_other_news(self):
+        self.busy_for(20)
+        self.assertEqual(self.feed(), [])
+        with mock.patch.object(store, "now_iso", lambda: self.daemon.now()):
+            self.busy_for(10)
+            self.assertEqual(self.feed(), ["Check-in: 0 of 1 requests are closed, R1 open. Now: Job a (R1), running, for 30m, "
+                                           "last step: Running the tests"])
+            self.busy_for(20)
+            self.store.event("news", BOSS, "Half of it works", feed=True)
+            self.busy_for(20)
+            self.assertEqual(len(self.events("check_in")), 1)
+            self.busy_for(10)
+            self.assertEqual(len(self.events("check_in")), 2)
+
+    def test_a_check_in_says_that_a_worker_is_quiet(self):
+        self.step(after=D.CHECK_IN_S)
+        self.assertIn("no activity for 30m", self.feed()[0])
+
+    def test_no_check_in_while_earlier_news_is_unread(self):
+        self.store.event("news", BOSS, "Half of it works", feed=True)
+        self.busy_for(60, told=False)
+        self.assertEqual(self.events("check_in"), [])
+
+    def test_no_check_in_when_the_owner_sleeps_or_only_he_can_go_on(self):
+        self.store.update("run", "run", mode="sleep")
+        self.busy_for(60)
+        self.store.update("run", "run", mode="you")
+        self.busy_for(20)
+        self.assertEqual(self.events("check_in"), [])
+        self.store.put("decision", "D1", {"id": "D1", "state": "open", "question": "Which one?"})
+        self.inbox("a", {"kind": "turn_end"})
+        self.step(after=D.CHECK_IN_S)
+        self.assertEqual(self.events("check_in"), [])
+
+    def test_no_check_in_without_open_requests(self):
+        self.store.update("request", "R1", state="done")
+        self.busy_for(60)
+        self.assertEqual(self.feed(), [])
+
+    def test_unread_news_wakes_main_and_then_reaches_the_owner_once(self):
+        self.store.event("news", BOSS, "It works", feed=True)
+        self.step(after=30)
+        self.assertEqual(self.woken, [])
+        self.step(5, after=40)
+        self.assertEqual((self.woken, self.notifications), ([1], []))
+        self.step(5, after=D.UNREAD_ALERT_S)
+        self.step(5, after=D.UNREAD_ALERT_S)
+        self.assertEqual((self.woken, self.notifications), ([1, 1, 1], ["It works"]))
+        self.told()
+        self.step(after=D.UNREAD_ALERT_S)
+        self.assertEqual(len(self.woken), 3)
+
+    def test_no_notification_while_the_owner_sleeps(self):
+        self.store.update("run", "run", mode="sleep")
+        self.store.event("news", BOSS, "It works", feed=True)
+        self.step(after=D.UNREAD_ALERT_S)
+        self.assertEqual((self.woken, self.notifications), ([1], []))
+
+    def test_a_run_that_stands_still_reminds_the_orchestrator_and_then_tells_the_owner(self):
+        self.inbox("a", {"kind": "turn_end"})
+        self.inbox(BOSS, {"kind": "turn_end"})
+        self.step(3, after=D.QUIET_S)
+        self.step(3, after=D.NEWS_WAIT_S)
+        reminders = [text for text in self.boss_hears() if "take the next step" in text]
+        self.assertEqual((len(reminders), self.events("stalled")), (1, []))
+        for _ in range(3):
+            self.step(3, after=D.QUIET_S)
+        self.assertEqual(len(self.events("stalled")), 1)
+        self.assertEqual(len([text for text in self.boss_hears() if "take the next step" in text]), 1)
+
+    def test_a_long_job_is_not_a_run_that_stands_still(self):
+        self.inbox(BOSS, {"kind": "turn_end"})
+        self.step(3, after=3 * D.QUIET_S)
+        self.assertEqual(self.events("stalled"), [])
+        self.assertFalse(any("take the next step" in text for text in self.boss_hears()))
 
 
 class Starting(DaemonCase):

@@ -337,6 +337,8 @@ def cmd_up(args):
     if repo:
         run["startBase"] = git_output_or_none(repo, "rev-parse", base + "^{commit}")
     store.put("run", "run", run)
+    os.makedirs(os.path.dirname(common.main_file(session)), exist_ok=True)
+    write_file(common.main_file(session), run_id)
 
     print(f"The run {run_id} is on.")
     for r in requests:
@@ -357,12 +359,14 @@ def cmd_up(args):
         print(f"The board of all runs is in the Tern session {BOARD_SESSION}.")
     except TernError as e:
         print(f"The board did not open ({e}); try `overdrive board`.")
-    with contextlib.suppress(TernError):
+    try:
         tern("rename", pane, f"MAIN: {project}")
+        tern("keep-awake", pane, "on")
+    except TernError as e:
+        print(f"Tern may put this conversation to sleep, and then news comes later ({e}).")
     if not ensure_daemon(run_id):
         print(daemon_problem(run_id))
-    print("Next: keep this running in the background and act on each line that starts with OVERDRIVE:")
-    print(f"  overdrive feed --run {run_id}")
+    print("News of the run arrives in this conversation by itself.")
 
 
 def cmd_ask(args, store, run):
@@ -569,26 +573,17 @@ def cmd_board(args):
     print(f"The board is in the Tern session {BOARD_SESSION}.")
 
 
-def print_unread_feed(store):
-    after = store.get("cursor", "feed", {"seq": 0})["seq"]
-    for event in store.events(after=after, feed=True):
-        print(f"OVERDRIVE {one_line(event['text'])}", flush=True)
-        store.put("cursor", "feed", {"seq": event["seq"]})
-
-
 def cmd_feed(args, store, run):
-    next_check, daemon_problem_shown = 0, False
-    while store.get("run", "run")["state"] != "done":
-        if time.time() >= next_check:
-            runs = ensure_daemon(run["run"])
-            if not runs and not daemon_problem_shown:
-                print(f"OVERDRIVE {daemon_problem(run['run'])}", flush=True)
-            daemon_problem_shown, next_check = not runs, time.time() + 10
-        print_unread_feed(store)
-        time.sleep(1)
-    time_for_events_written_just_after_the_state = 1
-    time.sleep(time_for_events_written_just_after_the_state)
-    print_unread_feed(store)
+    if args.seen is not None:
+        store.put("cursor", "feed", {"seq": args.seen})
+        return
+    over = run["state"] == "done"
+    problem = None if over or ensure_daemon(run["run"]) else daemon_problem(run["run"])
+    events = [{"seq": e["seq"], "text": e["text"]} for e in store.unread_feed()]
+    if over and not events:
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(common.main_file(run["mainSession"]))
+    print(json.dumps({"events": events, "problem": problem}))
 
 
 def wait_until_done(store, run_id):
@@ -614,6 +609,7 @@ def cmd_down(args, store, run):
             store.event("down", "you", "You ended the run")
         wait_until_done(store, run["run"])
         with contextlib.suppress(TernError):
+            tern("keep-awake", run["mainPane"], "off")
             tern("rename", run["mainPane"], "")
     print(f"The run {run['run']} is over.")
     print("\n".join(cleanup_lines(store) or ["Nothing was left to remove, and nothing was kept."]))
@@ -1356,7 +1352,10 @@ def build_parser():
     p.add_argument("text", help="an option's number or any text; - reads stdin")
     p.add_argument("--approve", action="store_true", help="also open the gate of this decision")
     command("status", cmd_status, "show the run in at most 30 lines")
-    command("feed", cmd_feed, "print news for the owner as it comes, until the run ends")
+    p = command("feed", cmd_feed, "MAIN's extension: read the news for the owner, and mark it as told")
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--unread", action="store_true", help="print what the owner was not told yet, as JSON")
+    which.add_argument("--seen", type=int, metavar="SEQ", help="everything up to this event was told")
     command("check", cmd_check, "check every machine before the night")
     p = command("sleep", cmd_sleep, "let overdrive decide what has no gate while the owner sleeps")
     p.add_argument("--until", metavar="07:00", help="when decisions wait for the owner again (default: until `awake`)")

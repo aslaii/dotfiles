@@ -4,7 +4,7 @@ from functools import partial
 
 import advise, place
 from common import (CLAUDE_HOLD, CLAUDE_REFUSE, FABLE, LIVE, ORCHESTRATOR, SKILL, die, is_claude, load_hosts, model_label,
-                    open_store, run_dir, span)
+                    open_store, run_dir, span, tern_path)
 from landing import is_part_of, target_ref, tests_words
 
 TICK_S = 0.5
@@ -18,6 +18,8 @@ GOOD_RUN_S = 600
 REVIVALS_IN_A_ROW = 2
 ORCHESTRATOR_REVIVALS_PER_HOUR = 5
 QUIET_S = 900
+CHECK_IN_S = 1800
+UNREAD_WAKE_S, UNREAD_ALERT_S = 60, 300
 NEWS_WAIT_S = 2
 ORCHESTRATOR_ERROR_WAIT_S = 300
 STOP_GRACE_S = 20
@@ -46,6 +48,9 @@ CRASH_NOTE = ("[overdrive] This session crashed and was brought back. Check what
               "repeat it, then go on. If your work was already finished, end your turn.")
 
 
+SHOW_NOTIFICATION = ("on run argv", "display notification (item 1 of argv) with title (item 2 of argv)", "end run")
+
+
 class NodeRefused(Exception):
     pass
 
@@ -62,6 +67,16 @@ def run_command(command, timeout=60, **options):
     if done.returncode != 0:
         raise RuntimeError(done.stderr.decode("utf-8", "replace").strip()[-300:] or f"{command[0]} ended with {done.returncode}")
     return (done.stdout or b"").decode("utf-8", "replace").strip()
+
+
+def wake_pane(pane):
+    run_command([tern_path(), "keep-awake", str(pane), "on"], timeout=15)
+    run_command([tern_path(), "wake", str(pane)], timeout=15)
+
+
+def notify_owner(title, text):
+    script = [part for line in SHOW_NOTIFICATION for part in ("-e", line)]
+    run_command(["/usr/bin/osascript", *script, text, title], timeout=15)
 
 
 def git(repo, *args, timeout=900):
@@ -526,6 +541,7 @@ class Daemon:
         self.sent_ctl, self.finished_hosts, self.removed = {}, set(), []
         self.branches_are_swept, self.cpu_this_minute = False, {}
         self.caffeinate, self.last_logged, self.quit = None, None, False
+        self.check_ins_from, self.alerted_seq, self.stall_told_at, self.stall_reported = 0, 0, None, False
         self.log_file = open(os.path.join(self.folder, "daemon.log"), "a", encoding="utf-8")
         for key, conf in config.items():
             before = store.get("host", key) or {}
@@ -610,7 +626,7 @@ class Daemon:
         with self.guard("read state"):
             self.refresh()
         for step in (self.connect_hosts, self.watch_offline, self.watch_limits, self.wake_up, self.take_stops, self.move_workers,
-                     self.store_live_checks, self.follow_landings, self.settle_decisions, self.send_news, self.deliver,
+                     self.store_live_checks, self.follow_landings, self.settle_decisions, self.watch_stall, self.check_in, self.watch_main, self.send_news, self.deliver,
                      self.publish_ctl, self.keep_awake, self.shut_down):
             with self.guard(step.__name__):
                 step()
@@ -1361,6 +1377,77 @@ class Daemon:
         why = "" if by_owner else f" Why: {decision['reason']}"
         self.tell(f"{decision['id']} ({decision['question']}) was answered by {who}: {decision['answer']}.{why}")
         self.store.update("decision", decision["id"], toldAt=decision["answeredAt"])
+
+    def open_requests(self):
+        return [r for r in self.store.all("request").values() if r["state"] in ("open", "working")]
+
+    def waits_for_an_answer(self):
+        return any(d["state"] != "answered" for d in self.store.all("decision").values())
+
+    def busy_workers(self):
+        return [w for name, w in self.workers.items() if name != ORCHESTRATOR and w["state"] in LIVE and w["state"] != "idle"]
+
+    def watch_stall(self):
+        """Work is left, but nobody does it: remind the orchestrator once, then tell the owner once."""
+        goes_on = self.run["state"] == "active" and not self.run.get("hold")
+        if not goes_on or self.busy_workers() or not self.open_requests() or self.waits_for_an_answer():
+            self.stall_told_at, self.stall_reported = None, False
+            return
+        boss = self.workers.get(ORCHESTRATOR) or {}
+        if self.stall_reported or self.since(boss.get("lastActivity") or self.run["startedAt"]) < QUIET_S:
+            return
+        if self.stall_told_at is None:
+            self.stall_told_at = self.clock()
+            self.tell("Requests are open, but no worker is busy and no decision waits. Run `overdrive status` and take the next step.")
+        elif self.clock() - self.stall_told_at >= QUIET_S:
+            self.stall_reported = True
+            self.store.event("stalled", None, f"{self.run['project']} stands still: requests are open, but nobody has worked on them for "
+                             f"{span(2 * QUIET_S)}, and the orchestrator did not react to a reminder", feed=True)
+
+    def check_in(self):
+        """Tells the owner where the work is when nothing else has for a while."""
+        if self.run["state"] != "active" or self.run.get("hold") or self.run["mode"] == "sleep":
+            self.check_ins_from = self.clock()
+            return
+        newest = self.store.events(feed=True, limit=1)
+        last_told = seconds(newest[0]["ts"] if newest else self.run["startedAt"])
+        if self.clock() - max(last_told, self.check_ins_from) < CHECK_IN_S or self.store.unread_feed():
+            return
+        left, busy = self.open_requests(), self.busy_workers()
+        only_the_owner_can_go_on = not busy and self.waits_for_an_answer()
+        if left and not only_the_owner_can_go_on:
+            self.store.event("check_in", None, self.check_in_text(left, busy), feed=True)
+
+    def check_in_text(self, left, busy):
+        total = len(self.store.all("request"))
+        now = "; ".join(map(self.progress_of, busy)) or "no worker is busy, the orchestrator plans the next step"
+        return f"Check-in: {total - len(left)} of {total} requests are closed, {', '.join(r['id'] for r in left)} open. Now: {now}"
+
+    def progress_of(self, worker):
+        parts = [f"{worker['title']} ({', '.join(worker.get('requests') or []) or 'no request'}), {worker['state']}"]
+        if worker.get("turnStartedAt"):
+            parts.append(f"for {span(self.since(worker['turnStartedAt']))}")
+        if (worker.get("tool") or {}).get("intent"):
+            parts.append(f"last step: {worker['tool']['intent']}")
+        quiet_for = self.since(worker["lastActivity"]) if worker.get("lastActivity") else 0
+        if quiet_for >= QUIET_S:
+            parts.append(f"no activity for {span(quiet_for)}")
+        return ", ".join(parts)
+
+    def watch_main(self):
+        """MAIN tells the owner the news. When it does not, wake it, and then reach the owner without it."""
+        unread = self.store.unread_feed()
+        waits = self.since(unread[0]["ts"]) if unread else 0
+        if waits < UNREAD_WAKE_S:
+            return
+        self.job("wake-main", partial(wake_pane, self.run["mainPane"]), self.main_woken)
+        newest = unread[-1]
+        if waits >= UNREAD_ALERT_S and self.run["mode"] != "sleep" and newest["seq"] != self.alerted_seq:
+            self.alerted_seq = newest["seq"]
+            self.job("notify", partial(notify_owner, f"Overdrive: {self.run['project']}", newest["text"][:300]), lambda _result, _error: None)
+
+    def main_woken(self, _result, _error):
+        self.later["wake-main"] = self.clock() + UNREAD_WAKE_S
 
     def report_path(self, name):
         return os.path.join(self.folder, "reports", f"{name}.md")
