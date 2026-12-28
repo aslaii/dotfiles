@@ -13,3 +13,5 @@
 
 [includeIf "gitdir:~/work/mobii/myuse/"]
 	path = ~/.gitconfig-jecho-swe
+[includeIf "gitdir:~/joyride/"]
+	path = ~/.gitconfig-joyride
