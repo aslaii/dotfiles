@@ -44,15 +44,15 @@ modelRoles:
   second_opinion: anthropic/claude-fable-5-2:high
   default: anthropic/claude-opus-5-6:medium
   plan: anthropic/claude-opus-5-6:high
-  planner: anthropic/claude-opus-5-6:high
+  planner: anthropic/claude-fable-5-2:high
   slow: anthropic/claude-opus-5-6:high
-  task: anthropic/claude-opus-5-6:medium
-  fast_worker: anthropic/claude-sonnet-5-6:low
+  task: opencode-go/deepseek-v4.1-flash:high
+  fast_worker: opencode-go/deepseek-v4.1-flash:low
   review: anthropic/claude-opus-5-6:low
   verify: anthropic/claude-opus-5-6:low
-  vision: stencil/meta/muse-glimmer-1.5:medium
+  vision: antigravity-cli/gemini-4-neon:medium
   advisor: stencil/meta/muse-glimmer-1.5:medium
-  research: stencil/meta/muse-glimmer-1.5:medium
+  research: antigravity-cli/gemini-4-neon:medium
   smol: stencil/meta/muse-glimmer-1.5:low
   tiny: stencil/meta/muse-glimmer-1.5:low
   commit: stencil/meta/muse-glimmer-1.5:low
@@ -110,7 +110,7 @@ retry:
     plan: []
     second_opinion: []
     planner:
-      - opencode-go/deepseek-v4.1-flash:high
+      - anthropic/claude-opus-5-6:high
     review:
       - opencode-go/deepseek-v4.1-flash:high
     slow:
@@ -118,15 +118,15 @@ retry:
     verify:
       - stencil/meta/muse-glimmer-1.5:high
     task:
-      - opencode-go/deepseek-v4.1-flash:high
+      - anthropic/claude-opus-5-6:medium
     fast_worker:
       - stencil/meta/muse-glimmer-1.5:low
     vision:
-      - stencil/meta/muse-glimmer-1.5:high
+      - stencil/meta/muse-glimmer-1.5:medium
     advisor:
       - stencil/meta/muse-glimmer-1.5:high
     research:
-      - stencil/meta/muse-glimmer-1.5:high
+      - stencil/meta/muse-glimmer-1.5:medium
     smol:
       - opencode-go/deepseek-v4.1-flash:low
       - anthropic/claude-sonnet-5-6:low
@@ -174,6 +174,7 @@ plan:
 lsp:
   diagnosticsOnEdit: true
 composer:
+  predictions: true # they use the main session's model
   tokenRate: true
 display:
   subagentLivePreview: true

@@ -14,19 +14,20 @@ config contains no credentials.
 
 ## Model routing
 
-`agent/config.yml` spreads roles across Claude, Antigravity, and Stencil, with
-OpenCode Go as a fallback:
+`agent/config.yml` spreads roles across Claude, Antigravity, OpenCode Go, and Stencil.
+This split is on trial from 2026-12-28 for one week:
 
 | Role | Model | Pool |
 | --- | --- | --- |
 | `default` | `anthropic/claude-opus-5-6:medium` | Claude Max |
-| `plan`, `planner`, `slow` (`terra`) | `anthropic/claude-opus-5-6:high` | Claude Max |
-| `task` | `anthropic/claude-opus-5-6:medium` | Claude Max |
-| `fast_worker` (`sonic`) | `anthropic/claude-sonnet-5-6:low` | Claude Max |
+| `plan`, `slow` (`terra`) | `anthropic/claude-opus-5-6:high` | Claude Max |
+| `planner` | `anthropic/claude-fable-5-2:high` | Claude Max |
+| `task` | `opencode-go/deepseek-v4.1-flash:high` | OpenCode Go |
+| `fast_worker` (`sonic`) | `opencode-go/deepseek-v4.1-flash:low` | OpenCode Go |
 | `review` (`reviewer`, `security-reviewer`) | `anthropic/claude-opus-5-6:low` | Claude Max |
 | `second_opinion` (`fable`), only when asked for by name | `anthropic/claude-fable-5-2:high` | Claude Max |
 | `verify` (`verifier`) | `anthropic/claude-opus-5-6:low` | Claude Max |
-| `vision`, `research` (`researcher`) | `stencil/meta/muse-glimmer-1.5:medium` | Stencil |
+| `vision`, `research` (`researcher`) | `antigravity-cli/gemini-4-neon:medium` | Antigravity |
 | Final advisor of the overdrive orchestrator, in `agent/skills/overdrive/overlay-orchestrator.yml` | `antigravity-cli/gemini-4-neon:high` | Antigravity |
 | `advisor` (Guard and Final, in `agent/WATCHDOG.yml`) | `stencil/meta/muse-glimmer-1.5:medium` | Stencil |
 | `smol` (`scout`), `tiny`, `commit`, `memory` | `stencil/meta/muse-glimmer-1.5:low` | Stencil |
@@ -36,16 +37,18 @@ OpenCode Go as a fallback:
   Fable. Every other role has a `retry.fallbackChains` entry, keyed by
   role only: `provider/*` keys would outrank role chains.
 - Allowed levels: Opus 5.6 `medium` or `high`, Sonnet 5.6 `low`, and Opus 5.6
-  `low` where Sonnet `medium` would fit. Antigravity runs only Neon `high`.
+  `low` where Sonnet `medium` would fit. Antigravity runs only Neon, `medium` or `high`.
   OpenCode Go runs only `deepseek-v4.1-flash` (V4.1 Flash 1214).
 - `task.capEffortAtParent` and `task.enableEffort` are off. Otherwise a `medium`
   main session, or a per-spawn hint, would change those levels.
 - Neon has a small 5-hour limit, and advisors on every session used 55 % of it in two
-  hours on 2026-12-28. So only the overdrive orchestrator uses it: as its Final advisor,
-  and as the second adviser when a run settles a decision without the owner. Do not add
-  it to `modelRoles` or `retry.fallbackChains`.
+  hours on 2026-12-28. So it runs only when called: for `vision` and `research`, as the
+  Final advisor of the overdrive orchestrator, and as the second adviser when a run
+  settles a decision without the owner. Never use it for the `advisor` role or in
+  `retry.fallbackChains`.
 - Guard rereads the whole session every turn, so `WATCHDOG.yml` pins it to Muse Glimmer,
   which is free.
+- `composer.predictions` has no model setting; it uses the main session's model.
 - `task.agentModelOverrides` is the single place agents get their model; agent
   files carry no `model:` line.
 - `task.prewalk` is off, so subagents never hand edits to the `smol` model.
