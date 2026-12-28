@@ -386,6 +386,15 @@ class Limits(unittest.TestCase):
         with mock.patch.object(D, "run_command", side_effect=answers):
             self.assertEqual(D.fetch_usage(), {"reports": [{"provider": "anthropic"}]})
 
+    def test_claude_limits_come_from_a_reply_when_omp_cannot_read_them(self):
+        headers = {"anthropic-ratelimit-unified-5h-utilization": "0.19", "anthropic-ratelimit-unified-5h-reset": "1798427400",
+                   "anthropic-ratelimit-unified-7d-utilization": "0.49", "anthropic-ratelimit-unified-7d-reset": "1798524000"}
+        with mock.patch.object(D, "run_command", side_effect=['{"reports": []}', "token", ""]), \
+                mock.patch.object(D, "claude_reply_headers", return_value=headers):
+            limits = D.read_usage(D.fetch_usage(), None, 0)
+        used, fullest = D.claude_use(limits, 0)
+        self.assertEqual((used, fullest["id"], fullest["resetsAt"]), (0.49, "anthropic:7d", 1798524000000))
+
     def test_hold_stays_until_the_reset_or_until_there_is_clear_room(self):
         hold = {"limit": "Claude 5 Hour", "until": 2_000_000}
 

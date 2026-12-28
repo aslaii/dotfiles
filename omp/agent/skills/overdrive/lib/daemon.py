@@ -1,5 +1,5 @@
 import contextlib, datetime, fcntl, glob, io, json, os, queue, re, shlex, shutil, signal, subprocess, sys, tarfile, tempfile
-import threading, time, traceback, uuid
+import threading, time, traceback, urllib.error, urllib.request, uuid
 from functools import partial
 
 import advise, place
@@ -218,9 +218,35 @@ def copy_shots_home(ssh, run, shots, folder):
 
 def fetch_usage():
     usage = json.loads(run_command([OMP, "usage", "--json"], timeout=60))
+    if not any(report["provider"] == "anthropic" for report in usage["reports"]):
+        with contextlib.suppress(OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+            usage["reports"].append(claude_report(claude_reply_headers(run_command([OMP, "token", "anthropic"], timeout=30))))
     with contextlib.suppress(OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
         usage["reports"].append(gemini_report(run_command(["agy", "--no-server", "-p", "/usage"], timeout=30)))
     return usage
+
+
+def claude_reply_headers(token):
+    """A long-lived Claude token may not ask for its limits, but every reply carries them, so this asks for one word."""
+    question = {"model": "claude-haiku-4-5", "max_tokens": 1, "messages": [{"role": "user", "content": "hi"}]}
+    request = urllib.request.Request("https://api.anthropic.com/v1/messages", json.dumps(question).encode(), {
+        "Authorization": f"Bearer {token}", "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20",
+        "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as reply:
+            return reply.headers
+    except urllib.error.HTTPError as refused:  # a used-up limit refuses the question, and still says so in the headers
+        return refused.headers
+
+
+def claude_report(headers):
+    limits = []
+    for id, label, hours in (("5h", "Claude 5 Hour", 5), ("7d", "Claude 7 Day", 7 * 24)):
+        used, resets_at = (headers.get(f"anthropic-ratelimit-unified-{id}-{what}") for what in ("utilization", "reset"))
+        if used is not None:
+            limits.append({"id": f"anthropic:{id}", "label": label, "amount": {"usedFraction": float(used)},
+                           "window": {"resetsAt": int(resets_at) * 1000 if resets_at else None, "durationMs": hours * 3600 * 1000}})
+    return {"provider": "anthropic", "limits": limits}
 
 
 def gemini_report(table):
