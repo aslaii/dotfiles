@@ -51,7 +51,7 @@ modelRoles:
   review: anthropic/claude-opus-5-6:low
   verify: antigravity-cli/gemini-4-neon:high
   vision: antigravity-cli/gemini-4-neon:high
-  advisor: antigravity-cli/gemini-4-neon:high
+  advisor: stencil/meta/muse-glimmer-1.5:medium
   research: antigravity-cli/gemini-4-neon:high
   smol: stencil/meta/muse-glimmer-1.5:low
   tiny: stencil/meta/muse-glimmer-1.5:low

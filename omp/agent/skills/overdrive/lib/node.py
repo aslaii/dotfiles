@@ -1000,14 +1000,16 @@ class Node:
         sessions, session_id = self.path("sessions", name), doc["sessionId"]
         saved = glob.glob(os.path.join(glob.escape(sessions), "**", f"*{session_id}.jsonl"), recursive=True)
         go_on = bool(m.get("resume") and saved)
-        tools = ["--tools", ORCHESTRATOR_TOOLS] if doc.get("role") == C.ORCHESTRATOR else []
+        is_orchestrator = doc.get("role") == C.ORCHESTRATOR
+        tools = ["--tools", ORCHESTRATOR_TOOLS] if is_orchestrator else []
+        own_overlay = ["--config", f"{C.SKILL}/overlay-orchestrator.yml"] if is_orchestrator else []
         first_prompt = [] if go_on else ["--", FIRST_PROMPT.format(brief=self.path("briefs", f"{name}.md"))]
         env = self.worker_env(m, doc, name, entry, title)
         return [*self.scope_prefix(name), "/usr/bin/env", *(f"{key}={value}" for key, value in env.items()),
                 omp_path(), "--cwd", cwd, "--model", doc["model"], "--session-dir", sessions,
                 "--restore" if go_on else "--session-id", session_id,
-                "--auto-approve", "--config", f"{C.SKILL}/overlay.yml", "-e", f"{C.SKILL}/ext/overdrive-ext.mjs",
-                *tools, *first_prompt]
+                "--auto-approve", "--config", f"{C.SKILL}/overlay.yml", *own_overlay,
+                "-e", f"{C.SKILL}/ext/overdrive-ext.mjs", *tools, *first_prompt]
 
     def worker_env(self, m, doc, name, entry, title):
         pstack = os.path.join(C.SKILL, "pstack")

@@ -34,7 +34,7 @@ GH = shutil.which("gh") or "/opt/homebrew/bin/gh"
 PULL_REQUEST_FOR_GH = re.compile(r"https://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
 REMOTE_HOME = ".omp/overdrive"
-CODE_PARTS = ("bin", "lib", "ext", "overlay.yml", "hosts.json")
+CODE_PARTS = ("bin", "lib", "ext", "overlay.yml", "overlay-orchestrator.yml", "hosts.json")
 PSTACK_PARTS = ("principle-*", "no-comments", "no-prose", "correct", "blast-radius", "typescript-best-practices")
 COLLECTED_FIELDS = ("head", "commits", "dirty")
 ROLES_THAT_JUDGE_OR_LAND = ("lander", "reviewer", "quality")
