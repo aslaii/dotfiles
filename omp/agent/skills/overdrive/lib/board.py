@@ -1,30 +1,110 @@
 #!/usr/bin/env python3
-import argparse, bisect, datetime, json, math, os, re, select, shutil, signal, sqlite3, sys, tempfile, termios, time, tty
+import argparse, bisect, contextlib, datetime, glob, json, math, os, re, select, shutil, signal, sqlite3, subprocess, sys, tempfile, termios, threading, time, tty
 
 from common import (CLAUDE_HOLD, DEEPSEEK, FABLE, GATES, LIVE, MODEL_NAMES, NEON, OPUS, ORCHESTRATOR, RUNS, die, load_hosts,
                     model_label, span)
+from daemon import OMP, SSH, gemini_report, read_usage, run_command
 from store import Store, now_iso
 
 SURFACE = "overdrive"
 TABS = {"overview": "Overview", "models": "Models", "devices": "Devices", "log": "Log"}
 TAB_ICONS = {"overview": "grid", "models": "sparkle", "devices": "laptop", "log": "list"}
-STORE_KINDS = ("request", "decision", "worker", "host", "limits", "model", "owned", "gate", "verdict", "live", "pattern", "landed")
-KINDS_PER_RUN = tuple(kind for kind in STORE_KINDS if kind not in ("host", "limits", "model"))
+STORE_KINDS = ("request", "decision", "worker", "host", "limits", "model", "owned", "gate", "verdict", "live", "pattern", "landed", "cpu")
+KINDS_PER_RUN = tuple(kind for kind in STORE_KINDS if kind not in ("host", "limits", "model", "cpu"))
 WIDE_FROM_COLS = 105
 SECONDS_BETWEEN_LOOKS, SECONDS_BETWEEN_HIDDEN_LOOKS = 0.5, 10
 SECONDS_BETWEEN_TEXT_REFRESHES = 15
 SECONDS_BETWEEN_FULL_RESENDS = 60
+SECONDS_BETWEEN_LIMIT_READS, SECONDS_BETWEEN_GEMINI_READS = 15, 60
+SECONDS_BETWEEN_BATTERY_READS, BATTERY_OLD_AFTER = 15, 5 * 60
+IN_USE_AFTER_A_REPLY = 60
+SECONDS_BETWEEN_REPLY_READS, REPLIES_KEPT_FOR = 2, 49 * 3600
+ENOUGH_MS_FOR_A_SPEED = 250
+LATEST_REPLIES, NEW_REPLY_FOR = 7, 15
+# words on the button, words on a phone, the time before it, head of the trend, seconds
+RANGES = {"1h": ("1 hour", "1h", "the hour before", "Last hour", 3600), "4h": ("4 hours", "4h", "the 4 hours before", "Last 4 hours", 4 * 3600),
+          "6h": ("6 hours", "6h", "the 6 hours before", "Last 6 hours", 6 * 3600),
+          "12h": ("12 hours", "12h", "the 12 hours before", "Last 12 hours", 12 * 3600), "day": ("Day", "Day", "the day before", "Last day", 24 * 3600)}
+# the longest time shown, the seconds in one point of the chart, the seconds between two labels under it
+POINTS = ((600, 20, 120), (1800, 60, 300), (3600, 120, 600), (4 * 3600, 300, 3600), (6 * 3600, 600, 3600), (12 * 3600, 900, 2 * 3600),
+          (24 * 3600, 1800, 4 * 3600))
+WORKERS_RANKED, ROOM_FOR_EVERY_BAR = 5, 160
+# the charts of the Models tab and the lists under them share one grid, so that their columns start at the same place
+LEFT_SHARE, RIGHT_SHARE = 5, 7
+MOTION = """
+@keyframes rise { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+@keyframes arrive { from { opacity: 0; transform: translateX(-10px) } to { opacity: 1; transform: none } }
+[data-role^='board.rise'] { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards }
+[data-role='board.rise2'] { animation-delay: 0.08s }
+[data-role='board.rise3'] { animation-delay: 0.16s }
+[data-role='board.number'] { text-align: right }
+[data-role='board.reply'] { animation: arrive 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards }
+.gap-charts { gap: 32px }
+[data-role^='board.lane'] .sf-mt-mark { opacity: 0.35 }
+[data-role='board.lane.over'] .sf-mt-part { opacity: 0.5 }
+[data-role='board.left'] .sf-t-strong { font-size: 22px; line-height: 30px; font-weight: 550; letter-spacing: -0.02em; font-variant-numeric: tabular-nums }
+[data-role='board.hover'] { position: relative }
+[data-role='board.hover'] .xl .x { left: clamp(15px, calc(var(--x) * 100%), calc(100% - 15px)) }
+[data-role^='board.spots'] { position: absolute; left: 0; right: 0; bottom: 20px; height: 112px }
+[data-role$='.lg'] { height: 176px }
+[data-role^='board.tip'], [data-role='board.rank'] { --c1: var(--sf-c-accent); --c2: oklch(from var(--c1) l max(c, 0.11) calc(h + 120)); --c3: oklch(from var(--c1) l max(c, 0.11) calc(h + 240));
+  --c4: oklch(from var(--c1) l max(c, 0.11) calc(h + 60)); --c5: oklch(from var(--c1) l max(c, 0.11) calc(h + 180)); --c6: oklch(from var(--c1) l max(c, 0.11) calc(h + 300));
+  --c7: var(--data-5); --c8: var(--data-6); --c9: var(--data-8); --c10: var(--data-9) }
+.sf-hovercard:has(> [data-role='board.tip']) { width: 264px; padding: 12px 14px; pointer-events: none }
+.sf-hovercard:has(> [data-role='board.tip.empty']) { width: auto; pointer-events: none }
+[data-role='board.tip.total'] .sf-t-strong { font-size: 20px; line-height: 26px; font-weight: 550; letter-spacing: -0.02em; font-variant-numeric: tabular-nums }
+[data-role='board.tip.shares'] { height: 6px; gap: 2px }
+[data-role='board.tip.shares'] > * { min-width: 3px; height: 6px; border-radius: 3px }
+[data-role='board.rank'] { padding-top: 2px }
+[data-role='board.whole'][data-size='lg'] .fig { margin-left: -7px }
+[data-role='board.feed'] { padding-top: 3px }
+[data-role='board.rank.row'] { transition: opacity 0.18s }
+[data-role='board.rank']:has(> [data-role='board.rank.row']:hover) > :not(:hover) { opacity: 0.35 }
+[data-role='board.rank.bar'] { height: 8px; gap: 2px }
+[data-role='board.rank.bar'] > * { height: 8px; border-radius: 4px }
+[data-role='board.rank.bar'] > [class*='paint-'] { min-width: 3px }
+[data-role='board.tip.dot'] { width: 8px; height: 8px; border-radius: 50%; flex: none }
+.paint-1 { background: var(--c1) } .paint-2 { background: var(--c2) } .paint-3 { background: var(--c3) }
+.paint-4 { background: var(--c4) } .paint-5 { background: var(--c5) } .paint-6 { background: var(--c6) }
+.paint-7 { background: var(--c7) } .paint-8 { background: var(--c8) } .paint-9 { background: var(--c9) } .paint-10 { background: var(--c10) }
+.paint-accent { background: var(--sf-c-accent) } .paint-success { background: var(--sf-c-success) }
+.paint-warning { background: var(--sf-c-warning) } .paint-muted { background: var(--sf-c-muted) }
+.paint-error { background: var(--sf-c-error) }
+[data-role='board.battery'] { position: relative; flex: none; box-sizing: border-box; width: 14px; height: 9px; margin-right: 2px; padding: 1px; gap: 0; border: 1.25px solid var(--sf-c-muted); border-radius: 3px }
+[data-role='board.battery']::after { content: ''; position: absolute; right: -3.25px; top: 1.75px; width: 1.5px; height: 3px; border-radius: 0 1px 1px 0; background: var(--sf-c-muted) }
+[data-role='board.share'] .sf-mt-lbl { min-width: 4ch; text-align: right }
+[data-role='board.battery'] > * { height: 100%; border-radius: 1px }
+.sf-chart .band { transition: opacity 0.18s, background 0.18s }
+"""
+# a hover card lies on a transparent spot over the chart, so the chart learns from the spot's place which of its own parts to light up
+MOST_SPOTS = 52
+MOTION += "".join(f"""
+[data-role='board.hover']:has([data-role^='board.spots'] > :nth-child({n}):hover) {{
+  .band:not(:nth-child({n})) {{ opacity: 0.35 }}
+  .band:nth-child({n}) {{ background: var(--l1); border-radius: 6px }}
+}}""" for n in range(1, MOST_SPOTS + 1))
 WORKER_QUIET_AFTER = 15 * 60
 LIMITS_OLD_AFTER = 15 * 60
 DAEMON_QUIET_AFTER = 60
-LOG_LENGTH = 80
-UNFOLDED_EVENTS_NARROW, UNFOLDED_EVENTS_WIDE = 15, 40
-UNFOLDED_HEALTH_ROWS = 8
+LOG_LENGTH, EVENTS_LISTED = 1000, 80
+UNFOLDED_EVENTS_NARROW, UNFOLDED_EVENTS_WIDE = 12, 25
+UNFOLDED_HEALTH_ROWS, UNFOLDED_PATTERNS = 6, 5
 SECONDS_PER_HISTORY_SAMPLE = 2
+MINUTES_OF_CPU_KEPT, ENOUGH_MINUTES_OF_CPU, POINTS_IN_A_CPU_LINE = 24 * 60, 5, 120
+BATTERY_LOW, BATTERY_ALMOST_EMPTY = 0.2, 0.1
+# prints "19%; discharging;" on a Mac and on Linux, and nothing on a machine without a battery
+READ_BATTERY = ("if command -v pmset >/dev/null; then pmset -g batt; else for b in /sys/class/power_supply/BAT*; do "
+                "[ -e $b/capacity ] && echo \"$(cat $b/capacity)%; $(cat $b/status);\"; done; fi")
+BATTERY_READING = re.compile(r"(\d+)%; ([^;\n]+)")
+POWER_WORDS = {"charging": "charging", "finishing charge": "charging", "discharging": "on battery",
+               **dict.fromkeys(("charged", "full", "ac attached", "not charging"), "plugged in")}
+POWER_ICONS = {"charging": "bolt", "plugged in": "plug"}
 PROVIDERS = {"anthropic": ("Claude", "provider:anthropic"), "antigravity-cli": ("Gemini", "provider:gemini"),
              "opencode-go": ("OpenCode", "provider:opencode")}
 WINDOW_NAMES = {"anthropic:5h": "5 hours", "anthropic:7d": "week", "anthropic:7d:fable": "week, Fable only",
                 "rolling-5h": "5 hours", "weekly": "week", "monthly": "month", "gemini-5h": "5 hours", "gemini-week": "week"}
+MONTH_MS = 30 * 24 * 3600 * 1000
+PROVIDER_OF = {spec.split("/", 1)[1]: spec.split("/", 1)[0] for spec in MODEL_NAMES}
 NAMES_WITHOUT_PROVIDER = {spec.split("/", 1)[1]: name for spec, name in MODEL_NAMES.items()}
 MODEL_ICONS = {"Opus": "provider:anthropic", "Fable": "provider:anthropic", "DeepSeek": "provider:deepseek", "Neon": "provider:gemini"}
 WORKING = ("starting", "running", "stopping", "reviving")
@@ -39,14 +119,23 @@ EVENT_ICONS = {"worker_started": ("play", "accent"), "worker_crashed": ("warn", 
                "turn_failed": ("warn", "warning"), "approval": ("lock", "warning"), "blocked_call": ("lock", "warning"), "quiet": ("clock", "warning"),
                "message": ("message", "muted"), "gate": ("shield", "muted"), "verdict": ("scale", "muted"), "live": ("eye", "info"),
                "flag": ("bug", "warning"), "landed": ("merge", "success"), "news": ("newspaper", "info"), "abandoned": ("x", "muted"),
-               "delivery_failed": ("warn", "warning"), "decision_open": ("help", "warning"), "decision_answered": ("check", "success"),
+               "delivery_failed": ("warn", "warning"), "decision_open": ("help", "warning"), "decision_answered": ("check", "success"), "answer": ("check", "success"),
                "limit_paused": ("pause", "warning"), "limit_resumed": ("play", "success"), "host_offline": ("plug", "error"),
                "host_online": ("plug", "success"), "wake": ("sun", "info"), "kept": ("folder", "warning"), "run_ended": ("check", "success"),
                "done": ("check", "success"), "sleep": ("moon", "info"), "awake": ("sun", "info"), "up": ("play", "accent"),
                "pause": ("pause", "warning"), "go": ("play", "success"), "allow": ("lock", "info"), "deny": ("lock", "warning")}
 PLAIN_EVENT_ICON = ("info", "muted")
-BUSY_ENOUGH_FOR_A_CHART = 25
-SHELL_CODE = re.compile(r"[$;|&=<>]")
+# without a token Tern picks the color by position, which no other kind has in a light or a dark theme
+KINDS_OF_EVENTS = {"work": ("Work", "accent"), "decision": ("Decisions", None), "check": ("Checks", "success"), "problem": ("Problems", "warning"),
+                   "message": ("Messages", "muted")}
+SHOWN_EVENTS = {"all": "All", **{id: label for id, (label, _) in KINDS_OF_EVENTS.items()}}
+EVENT_KINDS = {"message": "message", "news": "message", **dict.fromkeys(("gate", "verdict", "live"), "check"),
+               **dict.fromkeys(("decision_open", "decision_answered", "answer", "allow", "deny"), "decision"),
+               **dict.fromkeys(("worker_crashed", "worker_failed", "turn_failed", "approval", "blocked_call", "quiet", "flag", "delivery_failed",
+                                "host_offline", "limit_paused", "kept"), "problem")}
+SHELL_CODE = re.compile(r"[$;|&=<>]|://")
+TICKET = re.compile(r"([A-Z]{2,}-\d+)\b[\s,:]*(.*)", re.S)
+LONGEST_TIMELINE, ROWS_IN_A_TIMELINE, POINTS_IN_A_SMALL_TREND = 24 * 3600, 7, 20
 COMMIT = re.compile(r" at [0-9a-f]{7,40}\b")
 EVENTS_THAT_SAY_NOTHING_NEW = ("queued", "stop", "turn_ended")
 CHECK_NAMES = ("Code", "Tests", "Review", "Live")
@@ -220,6 +309,8 @@ def merge(snapshots):
             for id, doc in one[kind].items():
                 if to_ms(doc.get("at") or 0) >= to_ms(data[kind].get(id, {}).get("at") or 0):
                     data[kind][id] = doc
+        for id, doc in one["cpu"].items():
+            data["cpu"].setdefault(id, {}).update(doc["points"])
         for id, doc in one["model"].items():
             total = data["model"].setdefault(id, {})
             for field, value in doc.items():
@@ -234,6 +325,8 @@ class Runs:
 
     def __init__(self, folder=RUNS, only=None):
         self.folder, self.only, self.sources, self.ended_before, self.data = folder, only, {}, set(), merge({})
+        self.replied_at, self.replies = {}, Replies(folder)
+        self.cpu_seen, self.cpu_seen_at = {}, {}
 
     def close(self):
         for source in self.sources.values():
@@ -261,14 +354,157 @@ class Runs:
         return found
 
     def found_news(self):
+        before = self.data["model"]
         changed = [source.found_news() for source in self.sources.values()]
-        if not self.find_new_runs() and not any(changed):
+        new_runs = self.find_new_runs()
+        new_replies = self.replies.read(self.sources)
+        if not new_runs and not any(changed) and not new_replies:
             return False
         self.data = merge({name: source.data for name, source in self.sources.items()})
+        self.add_cpu_seen()
+        if not new_runs:
+            self.replied_at.update({model: time.time() for model, total in self.data["model"].items()
+                                    if total.get("requests", 0) > before.get(model, {}).get("requests", 0)})
+        self.data.update(repliedAt=self.replied_at, replies=self.replies.recent, repliesMissing=self.replies.missing(self.data["worker"]))
         for name, source in self.sources.items():
             if name in self.data["runs"]:
                 self.data["runs"][name]["missing"] = source.missing
         return True
+
+    def add_cpu_seen(self):
+        """The minute that is not over yet, and all minutes of a run whose background program does not store them."""
+        for key, host in self.data["host"].items():
+            at, history = to_ms(host.get("at") or 0) / 1000, host.get("history") or []
+            minutes, before = self.cpu_seen.setdefault(key, {}), self.cpu_seen_at.get(key, 0)
+            for i, cpu in enumerate(reversed(history)):
+                moment = at - i * SECONDS_PER_HISTORY_SAMPLE
+                if moment <= before:
+                    break
+                total, readings = minutes.get(int(moment // 60), (0, 0))
+                minutes[int(moment // 60)] = (total + (cpu or 0), readings + 1)
+            self.cpu_seen_at[key] = max(at, before)
+            for old in [minute for minute in minutes if at / 60 - minute > MINUTES_OF_CPU_KEPT]:
+                del minutes[old]
+            seen = {minute: total / readings for minute, (total, readings) in minutes.items()}
+            self.data["cpu"][key] = {**seen, **self.data["cpu"].get(key, {})}
+
+
+class Replies:
+    """Every answer of a model in the last two days, from the files the workers write."""
+
+    def __init__(self, folder):
+        self.folder, self.offsets, self.recent, self.next_read, self.workers_read = folder, {}, [], 0, set()
+
+    def read(self, runs):
+        if time.monotonic() < self.next_read:
+            return False
+        self.next_read = time.monotonic() + SECONDS_BETWEEN_REPLY_READS
+        oldest, found = (time.time() - REPLIES_KEPT_FOR) * 1000, []
+        for run in runs:
+            for path in glob.glob(os.path.join(glob.escape(os.path.join(self.folder, run)), "[ir]*", "*.jsonl")):
+                if os.path.basename(os.path.dirname(path)) in ("inbox", "replies"):
+                    worker = f"{run}/{os.path.splitext(os.path.basename(path))[0]}"
+                    self.workers_read.add(worker)
+                    found += [{**reply, "worker": worker} for reply in self.new_lines(path) if reply["t"] >= oldest]
+        if found:
+            self.recent = sorted((r for r in self.recent + found if r["t"] >= oldest), key=lambda r: r["t"])
+        return bool(found)
+
+    def new_lines(self, path):
+        start = self.offsets.get(path, 0)
+        try:
+            if os.path.getsize(path) <= start:
+                return []
+            with open(path, "rb") as f:
+                f.seek(start)
+                data = f.read()
+        except OSError:
+            return []
+        whole = data[:data.rfind(b"\n") + 1]
+        self.offsets[path] = start + len(whole)
+        return [json.loads(line) for line in whole.splitlines() if b'"kind":"req"' in line.replace(b" ", b"")]
+
+    def missing(self, workers):
+        """Runs that began before remote workers' answers were copied here have none of them."""
+        return any(w.get("inboxOffset") and w.get("state") in LIVE and key not in self.workers_read for key, w in workers.items())
+
+
+class FreshReadings:
+    """What the board reads itself in the background, while it is seen."""
+
+    def __init__(self):
+        self.readings, self.news, self.seen = {}, False, threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.read_forever, daemon=True).start()
+
+    def found_news(self):
+        news, self.news = self.news, False
+        return news
+
+
+class Batteries(FreshReadings):
+    """The battery of each machine. The board asks the machines, so that runs which are already going show it too."""
+
+    def read_forever(self):
+        while True:
+            self.seen.wait()
+            with contextlib.suppress(OSError, ValueError):
+                self.read_all(load_hosts())
+            time.sleep(SECONDS_BETWEEN_BATTERY_READS)
+
+    def read_all(self, hosts):
+        readers = [threading.Thread(target=self.read, args=(key, host["ssh"]), daemon=True) for key, host in hosts.items()]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join()
+
+    def read(self, key, ssh):
+        with contextlib.suppress(OSError, RuntimeError, subprocess.TimeoutExpired):
+            self.keep(key, run_command([*SSH, ssh, READ_BATTERY] if ssh else ["sh", "-c", READ_BATTERY], timeout=20))
+
+    def keep(self, key, printed):
+        found = BATTERY_READING.search(printed)
+        if found:
+            self.readings[key] = {"level": int(found[1]) / 100, "power": POWER_WORDS.get(found[2].strip().lower()), "at": now_iso()}
+            self.news = True
+
+    def put_into(self, data):
+        return {**data, "battery": dict(self.readings)}
+
+
+class FreshLimits(FreshReadings):
+    """Reads the limits, because the runs read them only every few minutes."""
+
+    def read_forever(self):
+        gemini_due = 0
+        while True:
+            self.seen.wait()
+            self.read(lambda: json.loads(run_command([OMP, "usage", "--json"], timeout=60)))
+            if time.monotonic() >= gemini_due:
+                gemini_due = time.monotonic() + SECONDS_BETWEEN_GEMINI_READS
+                self.read(lambda: {"reports": [gemini_report(run_command(["agy", "--no-server", "-p", "/usage"], timeout=30))]})
+            time.sleep(SECONDS_BETWEEN_LIMIT_READS)
+
+    def read(self, fetch):
+        with contextlib.suppress(OSError, RuntimeError, ValueError, KeyError, subprocess.TimeoutExpired):
+            limits = read_usage(fetch(), None, time.time())
+            read = {}
+            for item in limits["items"]:
+                read.setdefault(item["provider"], {"at": limits["at"], "items": []})["items"].append(item)
+            if read:
+                self.readings, self.news = {**self.readings, **read}, True
+
+    def put_into(self, data):
+        readings = self.readings
+        if not readings:
+            return data
+        known = data["limits"].get("all") or {"items": []}
+        others = [item for item in known["items"] if item["provider"] not in readings]
+        parts = [*readings.values(), *([{"at": known["at"], "items": others}] if others else [])]
+        oldest = min((part["at"] for part in parts), key=to_ms)
+        return {**data, "limits": {**data["limits"], "all": {"at": oldest, "items": [item for part in parts for item in part["items"]]}}}
 
 
 def to_ms(when):
@@ -308,16 +544,130 @@ def provider_look(provider):
     return PROVIDERS.get(provider, (provider, f"provider:{provider}"))
 
 
+def name_of(model):
+    """Models are written with and without their provider."""
+    return MODEL_NAMES.get(model) or NAMES_WITHOUT_PROVIDER.get(model) or model.rpartition("/")[2]
+
+
+def tokens_written(reply):
+    return (reply.get("usage") or {}).get("output") or 0
+
+
+def tokens_from_cache(reply):
+    return (reply.get("usage") or {}).get("cacheRead") or 0
+
+
+def tokens_used(reply):
+    """Everything that the model read and wrote. The conversation so far counts again in each reply, mostly from the cache."""
+    usage = reply.get("usage") or {}
+    return sum(usage.get(kind) or 0 for kind in ("input", "output", "cacheRead", "cacheWrite"))
+
+
+def short_number(value):
+    for size, letter in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if value >= size:
+            return f"{value / size:.1f}{letter}"
+    return f"{value:.0f}"
+
+
+def battery_tone(battery):
+    if battery["power"] in POWER_ICONS:
+        return "success" if battery["power"] == "charging" else None
+    if battery["level"] <= BATTERY_ALMOST_EMPTY:
+        return "error"
+    return "warning" if battery["level"] <= BATTERY_LOW else None
+
+
+def battery_picture(id, battery):
+    """A small battery, filled as far as the real one."""
+    level = battery["level"]
+    parts = [node(f"{id}.{part}", "el", grow=share, basis=0, **{"class": color})
+             for part, share, color in (("full", level, f"paint-{battery_tone(battery) or 'muted'}"), ("empty", 1 - level, None)) if share]
+    return node(id, "row", *parts, role="board.battery", align="stretch", basis="content")
+
+
 def model_icon(spec):
     return MODEL_ICONS.get(MODEL_NAMES.get((spec or "").partition(":")[0]), "sparkle")
 
 
+def titled(id, title, unit, chart, grow, wide):
+    size = {"grow": grow, "basis": 0} if wide else {}
+    return node(id, "col", text(f"{id}.head", t(title, "strong"), t(f"  {unit}", "muted"), truncate="end"), chart, gap="md", **size)
+
+
+def bare(kind, *children, **props):
+    """A node of a hover card, which has no id."""
+    return {"k": kind, "p": props, "c": [c for c in children if c]}
+
+
+def words(*spans, **props):
+    return bare("text", spans=list(spans), **props)
+
+
+def paint(series, i):
+    """The color that Tern gives a series: its token, or its position."""
+    return f"paint-{series.get('token') or i % 10 + 1}"
+
+
+def hover_card(about, rows, total, nothing):
+    """The rows are (color, name, amount, share of the whole)."""
+    head = words(t(about, "muted"))
+    if not rows:
+        return bare("col", head, words(t(nothing, "muted")), gap="xs", role="board.tip.empty")
+    shares = bare("row", *(bare("el", **{"class": color}, grow=share, basis=0) for color, _, _, share in rows), role="board.tip.shares")
+    lines = [bare("row", bare("el", **{"class": color}, role="board.tip.dot"), words(t(name), truncate="end", grow=1, basis=0),
+                  words(t(amount, "strong"), role="board.number", wrap="none"),
+                  words(t(f"{share:.0%}" if share >= 0.01 else "<1%", "muted"), role="board.number", wrap="none", min={"w": "5ch"}),
+                  gap="md", align="center") for color, name, amount, share in rows]
+    top = bare("col", head, words(t(total[0], "strong"), t(f" {total[1]}", "muted"), role="board.tip.total", wrap="none"))
+    return bare("col", top, shares, bare("col", *lines, gap="sm"), gap="md", role="board.tip")
+
+
+def with_cards(part, starts, cards):
+    """Lay a spot with a hover card over each bar."""
+    chart = part["c"][1]
+    spots = [node(f"{chart['id']}.at:{start:.0f}", "el", grow=1, basis=0, hovercard=card)
+             for start, card in zip(starts, cards)]
+    part["c"].append(node(f"{chart['id']}.spots", "row", *spots, align="stretch", role=f"board.spots.{chart['p']['size']}"))
+    part["p"]["role"] = "board.hover"
+    return part
+
+
+def stacked_cards(series, starts, width, now, say, unit, nothing):
+    """For each bar the time, the whole, and the part of each series, the largest first."""
+    cards = []
+    for i, start in enumerate(starts):
+        parts = sorted(((one["values"][i], paint(one, place), one["label"]) for place, one in enumerate(series) if one["values"][i]), key=lambda part: -part[0])
+        whole = sum(value for value, _, _ in parts)
+        rows = [(color, name, say(value), value / whole) for value, color, name in parts]
+        cards.append(hover_card(from_to(start, width, now), rows, (say(whole), unit(whole)), nothing))
+    return cards
+
+
+def from_to(start, width, now):
+    return f"{clock(start * 1000)} – {'now' if start + width > now else clock((start + width) * 1000)}"
+
+
+def clock_labels(starts, width, every, now):
+    """A round clock time under each bar that contains one."""
+    labels = []
+    for start in starts:
+        at = datetime.datetime.fromtimestamp(start)
+        wait = -(at.hour * 3600 + at.minute * 60 + at.second) % every
+        labels.append(clock((start + wait) * 1000) if wait < width and start + wait <= now else "")
+    return labels
+
+
 class View:
-    def __init__(self, data, hosts, tab="overview", cols=140, now=None):
-        self.data, self.tab, self.wide = data, tab, cols >= WIDE_FROM_COLS
+    def __init__(self, data, hosts, tab="overview", cols=140, now=None, range="1h", show="all"):
+        self.range, self.show = range, show
+        self.data, self.tab, self.cols, self.wide = data, tab, cols, cols >= WIDE_FROM_COLS
         self.now = time.time() if now is None else now
         self.runs, self.workers = data["runs"], data["worker"]
-        self.hosts = {key: {"name": config["name"], **data["host"].get(key, {})} for key, config in hosts.items()}
+        self.hosts = {key: {**data["host"].get(key, {}), "name": config["name"]} for key, config in hosts.items()}
+        self.in_use = {w["model"].split("/", 1)[-1].partition(":")[0] for w in self.workers.values() if w.get("state") == "running" and w.get("model")}
+        self.in_use |= {model for model, at in data.get("repliedAt", {}).items() if self.now - at < IN_USE_AFTER_A_REPLY}
+        self.replies = data.get("replies", [])
         self.finished = all(self.is_over(name) for name in self.runs)
 
     def is_over(self, name):
@@ -344,8 +694,6 @@ class View:
         tabs = node("tabs", "tabs", active=self.tab, items=[{"id": id, "label": f"\u00a0{label}", "icon": TAB_ICONS[id], "title": f"Press {i}"}
                                                           for i, (id, label) in enumerate(TABS.items(), 1)])
         body = {"overview": self.overview, "models": self.models, "devices": self.devices, "log": self.log}[self.tab]()
-        if self.tab == "overview":
-            body = [self.summary(), *body]
         return node("main", "col", self.head(), self.notice(), tabs, *body, gap="lg")
 
     def head(self):
@@ -353,7 +701,7 @@ class View:
         label = t(f"{working} working", "muted")
         activity = node("busy", "spinner", style="dots", label=[label]) if working else text("still", label, wrap="none")
         return node("head", "row", text("title", t("Overdrive", "title"), truncate="end", grow=1, basis=0),
-                    None if self.finished else activity, gap="md")
+                    *(self.needs() if self.tab == "overview" and not self.finished else []), None if self.finished else activity, gap="lg", align="center")
 
     def badges(self, name):
         run, id = self.runs[name], f"run:{name}"
@@ -378,32 +726,49 @@ class View:
         quiet = span(self.seconds_since(run["heardAt"]))
         return f"No news from {self.project(name)} for {quiet}, so it may be out of date. Any overdrive command starts the updates again."
 
-    def summary(self):
-        requests = [r for r in self.data["request"].values() if r.get("state") != "dropped"]
-        done, waiting = sum(r.get("state") == "done" for r in requests), len(self.decisions("open"))
-        stuck = sum(bool(self.trouble(w)) for w in self.workers.values())
-        facts = [self.fact("done", "list-checks", f"{done} of {len(requests)} done" if requests else "no tasks yet")]
-        if waiting:
-            facts.append(self.fact("waiting", "question", f"{count(waiting, 'decision')} for you", "warning"))
-        if stuck:
-            facts.append(self.fact("stuck", "warn", f"{stuck} stuck", "warning"))
-        if not waiting and not stuck and not self.finished:
-            facts.append(self.fact("calm", "check", "nothing needs you", "success"))
-        return node("summary", "col", node("facts", "row", *facts, gap="lg", wrap=True),
-                    node("limits.left", "row", *self.tightest_limits(), gap="lg", wrap=True), gap="sm")
+    def needs(self):
+        waiting, stuck = len(self.decisions("open")), sum(bool(self.trouble(w)) for w in self.workers.values())
+        words = [("waiting", "question", f"{count(waiting, 'decision')} for you")] if waiting else []
+        words += [("stuck", "warn", f"{stuck} stuck")] if stuck else []
+        return [node(f"needs.{id}", "row", node(f"needs.{id}.i", "icon", name=icon, tone="warning", basis="content"),
+                     text(f"needs.{id}.t", t(said, "warning"), wrap="none", basis="content"), gap="sm", align="center", basis="content")
+                for id, icon, said in words]
 
-    def fact(self, id, icon, words, tone=None, title=None):
-        return node(f"fact.{id}", "row", node(f"fact.{id}.i", "icon", name=icon, tone=tone or "muted", basis="content"),
-                    text(f"fact.{id}.t", t(words, tone), wrap="none", basis="content"), gap="sm", align="center", basis="content", title=title)
+    def at_a_glance(self):
+        cards = [self.all_tasks(), self.limits_left(), self.all_machines()]
+        return node("glance", "row" if self.wide else "col", *cards, gap="md", align="stretch" if self.wide else None, role="board.rise")
 
-    def tightest_limits(self):
-        facts = []
+    def glance_card(self, id, title, meta, *parts):
+        return node(id, "card", *parts, head=[t(title, "strong")], meta=meta, **({"grow": 1, "basis": 0} if self.wide else {}))
+
+    def all_tasks(self):
+        """Parts of a whole: a donut."""
+        tasks = [r for r in self.data["request"].values() if r.get("state") != "dropped"]
+        if not tasks:
+            return self.glance_card("tasks", "Tasks", None, text("tasks.none", t("No tasks yet.", "muted")))
+        done = sum(r.get("state") == "done" for r in tasks)
+        now = sum(r.get("state") != "done" and bool(self.workers_for(r, LIVE)) for r in tasks)
+        series = [{"label": "Done", "value": done, "token": "success"}, {"label": "Being worked on", "value": now, "token": "accent"},
+                  {"label": "Waiting", "value": len(tasks) - done - now, "token": "muted"}]
+        return self.glance_card("tasks", "Tasks", f"{done} of {len(tasks)} done",
+                                node("tasks.chart", "chart", kind="donut", size="sm", series=series, total=f"{done / len(tasks):.0%}"))
+
+    def limits_left(self):
+        """A share of a limit: a bar for the fullest limit of each provider."""
+        rows = []
         for provider, items in self.limits_by_provider().items():
-            name, icon = provider_look(provider)
-            tone = self.how_it_is_going(items)[1]
-            words = f"{max(0, 1 - max(item['used'] for item in items)):.0%} left"
-            facts.append(self.fact(provider, icon, words, None if tone == "success" else tone, title=name))
-        return facts
+            id, (name, icon), used = f"left:{provider}", provider_look(provider), max(item["used"] for item in items)
+            words, tone = self.how_it_is_going(items)
+            calm = tone == "success"
+            rows.append(node(id, "row", node(f"{id}.i", "icon", name=icon, basis="content"), text(f"{id}.n", t(name), min={"w": "10ch"}, basis="content"),
+                             node(f"{id}.m", "meter", value=used, size="md", thresholds={"warn": 0.75, "bad": CLAUDE_HOLD}, grow=1),
+                             text(f"{id}.s", t(words, tone), wrap="none", basis="content") if not calm and self.cols >= ROOM_FOR_EVERY_BAR else None,
+                             text(f"{id}.w", t(f"{max(0, 1 - used):.0%} left", "strong" if calm else f"strong {tone}"), role="board.number",
+                                  min={"w": "9ch"}, wrap="none", basis="content"), gap="md", align="center"))
+        return self.glance_card("left", "Limits", "the fullest of each", *(rows or [text("left.none", t("No reading yet.", "muted"))]))
+
+    def all_machines(self):
+        return self.glance_card("machines", "Machines", "CPU, last 2 minutes", *map(self.machine_line, self.hosts))
 
     def limits(self):
         return (self.data["limits"].get("all") or {}).get("items") or []
@@ -415,38 +780,34 @@ class View:
         return f"resets in {span(seconds)}" if seconds >= 60 else "resets now"
 
     def overview(self):
-        asked = [self.decision(d) for d in self.decisions("open")] + [self.advised(d) for d in self.decisions("advising")]
+        asked = [*map(self.decision, self.decisions("open")), *map(self.advised, self.decisions("advising"))]
         runs = [self.run_section(name) for name in sorted(self.runs, key=self.is_over)]
         if self.finished:
             return runs
-        machines = node("machines", "col", text("machines.head", t("Machines", "title")), *map(self.machine_line, self.hosts), gap="md")
         if not self.wide:
-            return [*asked, *runs, machines]
-        main = node("work", "col", *asked, *runs, grow=1, basis=0, gap="lg")
-        side = node("side", "col", machines, basis="content", min={"w": "40ch"}, max={"w": "40ch"})
-        return [node("wide", "row", main, side, gap="lg", align="start")]
+            return [*asked, self.at_a_glance(), *runs]
+        pairs = [node(f"asked.{i}", "row", *asked[i:i + 2], gap="md", align="stretch") for i in range(0, len(asked), 2)]
+        return [self.at_a_glance(), *pairs, *runs]
 
     def run_section(self, name):
         id, tasks = f"run:{name}", [r for r in self.of_run("request", name) if r.get("state") != "dropped"]
         done = [r for r in tasks if r.get("state") == "done"]
-        head = node(f"{id}.head", "row", text(f"{id}.title", t(self.project(name), "title"), truncate="end", grow=1, basis=0),
+        landing = (self.runs[name].get("landing") or {}).get("why")
+        head = node(f"{id}.head", "row", text(f"{id}.title", t(self.project(name), "title"), truncate="end", title=landing),
                     text(f"{id}.count", t(f"{len(done)} of {len(tasks)} done" if tasks else "no tasks yet", "muted"), wrap="none", basis="content"),
-                    *self.badges(name), gap="sm", align="center")
+                    *self.badges(name), gap="md", align="center")
         if self.is_over(name):
             return node(id, "col", head, self.result(name), self.done_tasks(name, done), gap="md")
         unfinished = [r for r in tasks if r.get("state") != "done"]
         now = [r for r in unfinished if self.workers_for(r, LIVE)]
         left = [r for r in unfinished if r not in now]
-        shown = {r["key"] for r in now}
-        extra = [w for w in self.of_run("worker", name) if w.get("state") in LIVE and w.get("role") != ORCHESTRATOR
-                 and not shown.intersection(self.task_keys(w))]
-        why = (self.runs[name].get("landing") or {}).get("why")
+        size = (lambda grow: {"grow": grow, "basis": 0}) if self.wide else lambda grow: {}
+        lists = node(f"{id}.tasks", "col", self.group(f"{id}.now", "Being worked on", list(map(self.task_in_work, now)), "Nothing right now."),
+                     self.group(f"{id}.left", "What's left", list(map(self.task_left, left)), "Nothing is waiting.") if left else None,
+                     self.done_tasks(name, done), gap="lg", **size(2))
         return node(id, "col", head, self.orchestrator_line(name),
-                    self.group(f"{id}.now", "Being worked on", [*self.tasks_in_work(now), *map(self.extra_work, extra)], "Nothing right now."),
-                    self.group(f"{id}.left", "What's left", [self.task_left(r) for r in left],
-                               "Nothing else is waiting." if now else "Nothing is waiting."),
-                    self.done_tasks(name, done),
-                    self.item(f"{id}.landing", ("merge", "muted"), [t(why, "muted")]) if why else None, gap="md")
+                    node(f"{id}.body", "row" if self.wide else "col", lists, self.timeline(name, **size(3)),
+                         gap="charts" if self.wide else "lg", align="start" if self.wide else None), gap="md", role="board.rise2")
 
     def group(self, id, title, rows, when_empty):
         how_many = [t(f"  {len(rows)}", "muted")] if rows else []
@@ -465,32 +826,87 @@ class View:
                 return title_of(w)
         return (task.get("text") or "").strip().partition("\n")[0]
 
-    def tasks_in_work(self, tasks):
-        """Tasks that the same workers do right now share one entry."""
-        by_team = {}
-        for task in tasks:
-            team = self.workers_for(task, (*LIVE, "queued"))
-            busy = [w for w in team if w.get("state") != "idle"] or team
-            by_team.setdefault(tuple(w["key"] for w in busy), []).append(task)
-        return [self.entry(f"task:{shared[0]['key']}", list(map(self.task_title, shared)), [self.workers[key] for key in team])
-                for team, shared in by_team.items()]
+    def task_words(self, task):
+        """The ticket, and what is asked. The owner's words can start with a link or with branches and flags."""
+        words = re.sub(r"https?://\S*/", "", self.task_title(task))
+        found = TICKET.match(words)
+        if not found:
+            return [t(words)]
+        ticket, asked = found.groups()
+        before, _, after = asked.partition(": ")
+        return [t(ticket, "strong"), t(f"  {capital(after if after and len(before) > 20 else asked)}")]
 
-    def extra_work(self, w):
-        return self.entry(f"extra:{w['key']}", [title_of(w)], [w])
+    def task_in_work(self, task):
+        id = f"task:{task['key']}"
+        return node(id, "row", node(f"{id}.i", "icon", name="play", tone="accent", basis="content"),
+                    text(f"{id}.n", *self.task_words(task), truncate="end", grow=1, basis=0, title=self.task_title(task)), gap="sm", align="center")
 
-    def entry(self, id, titles, team):
-        names = [text(f"{id}.n{i}", t(title), truncate="end") for i, title in enumerate(titles)]
-        return node(id, "col", *names, *[self.worker_line(id, w, titles) for w in team], gap="xs")
+    def worked_from(self, w):
+        return to_ms(w["startedAt"]) / 1000 if w.get("startedAt") else None
 
-    def worker_line(self, parent, w, titles):
-        id = f"{parent}.{w['name']}"
-        words, tone = self.part_in_task(w, titles)
-        first = node(f"{id}.1", "row", text(f"{id}.d", t(words, tone), truncate="end", grow=1, basis=0), self.worked_for(id, w),
-                     gap="sm", align="center")
-        lines = node(f"{id}.c", "col", first, text(f"{id}.m", *self.place_and_model(w), truncate="end"), grow=1, basis=0)
-        dot = "accent" if w.get("state") in WORKING else STATE_TONES.get(w.get("state"), "muted")
-        return node(id, "row", node(f"{id}.i", "avatar", icon=model_icon(w.get("model")), status="warning" if self.trouble(w) else dot,
-                                    title=capital(self.state_words(w))), lines, gap="md", align="start")
+    def worked_until(self, w):
+        if w.get("state") in WORKING:
+            return self.now
+        return min(self.now, to_ms(w.get("endedAt") or w.get("lastActivity") or w["startedAt"]) / 1000)
+
+    def timeline_start(self):
+        """All runs share one scale, so that their lanes can be compared."""
+        starts = [self.worked_from(w) for w in self.workers.values() if w.get("startedAt") and not self.is_over(w["run"])]
+        return max(self.now - LONGEST_TIMELINE, min([self.now - 600, *starts]))
+
+    def timeline(self, name, **size):
+        """When each worker worked, drawn to scale."""
+        id, team = f"run:{name}.time", [w for w in self.of_run("worker", name) if w.get("role") != ORCHESTRATOR]
+        live = [w for w in team if w.get("state") in (*LIVE, "queued")]
+        over = sorted((w for w in team if w not in live and w.get("startedAt")), key=self.worked_until, reverse=True)
+        if not live and not over:
+            return None
+        shown = max(0, ROWS_IN_A_TIMELINE - len(live))
+        older = node(f"{id}.older", "section", *map(self.lane, over[shown:]), head=[t(f"{len(over) - shown} earlier", "muted")],
+                     collapsible=True, collapsed=True) if over[shown:] else None
+        return node(id, "col", self.time_axis(id), *map(self.lane, [*live, *over[:shown]]), older, gap="sm", **size)
+
+    def hours(self):
+        """Round clock times on the timeline, as shares of its length."""
+        start = self.timeline_start()
+        length = self.now - start
+        every = next((step for step in (600, 1800, 3600, 7200, 14400) if length / step <= 5), 6 * 3600)
+        zone = datetime.datetime.fromtimestamp(start).astimezone().utcoffset().total_seconds()
+        first = -(-(start + zone) // every) * every - zone
+        return [((at - start) / length, at) for at in (first + i * every for i in range(int(length // every) + 1)) if at < self.now - length / 12]
+
+    def time_axis(self, id):
+        hours = self.hours()
+        starts = [at for at, _ in hours] + [1]
+        labels = [node(f"{id}.gap", "row", grow=round(starts[0], 4), basis=0)] if starts[0] > 0 else []
+        labels += [text(f"{id}.h{i}", t(clock(when * 1000), "dim"), wrap="none", grow=round(starts[i + 1] - at, 4), basis=0) for i, (at, when) in enumerate(hours)]
+        return node(f"{id}.axis", "row", text(f"{id}.head", t("Workers", "strong"), grow=5 if self.wide else 1, basis=0),
+                    node(f"{id}.hours", "row", *labels, grow=6, basis=0) if self.wide else None,
+                    text(f"{id}.now", t("now", "dim"), role="board.number", min={"w": "8ch"}, wrap="none", basis="content") if self.wide else None, gap="md")
+
+    def lane(self, w):
+        id, live = f"w:{w['key']}", w.get("state") in (*LIVE, "queued")
+        state = "warning" if self.trouble(w) else "accent" if w.get("state") in WORKING else STATE_TONES.get(w.get("state"), "muted")
+        words, tone = self.part_in_task(w, [title_of(w)])
+        about = [text(f"{id}.d", t(words, tone or "muted"), *self.memory(w), t(self.place_and_model(w), "muted"), truncate="end")] if live else []
+        name = node(f"{id}.who", "row", node(f"{id}.i", "avatar" if live else "icon", basis="content",
+                                             **({"icon": model_icon(w.get("model")), "status": state} if live else {"name": model_icon(w.get("model"))})),
+                    node(f"{id}.c", "col", text(f"{id}.n", t(title_of(w), None if live else "muted"), truncate="end"), *about, grow=1, basis=0),
+                    gap="sm", align="center", grow=5, basis=0)
+        bar = self.lane_bar(id, w, state)
+        return node(id, "row", name, bar if self.wide else None, node(f"{id}.e", "row", self.worked_for(id, w), justify="end", min={"w": "8ch"}, basis="content"),
+                    gap="md", align="center", title=capital(self.state_words(w)))
+
+    def lane_bar(self, id, w, state):
+        if not w.get("startedAt"):
+            return node(f"{id}.b", "row", grow=6, basis=0)
+        start = self.timeline_start()
+        length = self.now - start
+        begin, end = max(start, self.worked_from(w)), max(start, self.worked_until(w))
+        parts = [{"value": round((begin - start) / length, 4), "token": "track"},
+                 {"value": round(max((end - begin) / length, 0.008), 4), "token": state, "label": f"{clock(begin * 1000)} to {'now' if w.get('state') in WORKING else clock(end * 1000)}"}]
+        marks = [{"at": round(at, 4), "tone": "neutral"} for at, _ in self.hours()]
+        return node(f"{id}.b", "meter", parts=parts, marks=marks, size="md", role="board.lane.over" if state == "success" else "board.lane", grow=6, basis=0)
 
     def part_in_task(self, w, titles):
         words, tone = self.doing(w)
@@ -505,7 +921,7 @@ class View:
     def task_left(self, task):
         id = f"task:{task['key']}"
         why, tone = self.why_not_started(task)
-        return self.item(id, ("clock", "muted"), [t(self.task_title(task))], [t(why, tone)], truncate="end")
+        return self.item(id, ("clock", "muted"), self.task_words(task), [t(why, tone)], truncate="end")
 
     def why_not_started(self, task):
         for w in reversed(self.workers_for(task, ("queued", "failed"))):
@@ -534,7 +950,7 @@ class View:
         landed = [self.data["landed"][w["key"]] for w in self.workers_for(task, ("done",)) if w["key"] in self.data["landed"]]
         badge = node(f"{id}.b", "badge", **self.landed_badge(landed[-1]), basis="content") if landed else None
         return node(id, "row", node(f"{id}.i", "icon", name="check", tone="success", basis="content"),
-                    text(f"{id}.n", t(self.task_title(task)), truncate="end", grow=1, basis=0), badge, gap="sm", align="center",
+                    text(f"{id}.n", *self.task_words(task), truncate="end", grow=1, basis=0, title=self.task_title(task)), badge, gap="sm", align="center",
                     href=landed[-1].get("pr") if landed else None)
 
     def decisions(self, state):
@@ -544,21 +960,26 @@ class View:
         id, options, pick = f"ask{d['key']}", d.get("options") or [], d.get("pick") or 0
         lines = [text(f"{id}.q", t(d.get("question", ""), "strong"))]
         recommended = [t("Recommended: ", "success"), t(sentence(options[pick - 1]) + " ")] if 0 < pick <= len(options) else []
-        backing = " ".join(filter(None, [capital(sentence(d.get("why"))), self.advice(d)]))
-        if recommended or backing:
-            lines.append(text(f"{id}.pick", *recommended, t(backing, "muted")))
-        others = [option for i, option in enumerate(options, 1) if i != pick]
-        if others:
-            lines.append(text(f"{id}.or", t("Or: ", "muted"), t(sentence(" / ".join(others)))))
+        if recommended:
+            lines.append(text(f"{id}.pick", *recommended))
         if d.get("gate"):
             lines.append(text(f"{id}.gate", t(f"Only you can decide this: it {GATES.get(d['gate'], 'needs you')}.", "warning")))
+        backing = " ".join(filter(None, [capital(sentence(d.get("why"))), self.advice(d)]))
+        others = [text(f"{id}.or{i}", t("Or: ", "muted"), t(sentence(option))) for i, option in enumerate(options, 1) if i != pick]
+        if backing or others:
+            why = [text(f"{id}.why", t(backing, "muted"))] if backing else []
+            title = " and ".join(filter(None, ["Why" if backing else None, count(len(others), "other option") if others else None]))
+            lines.append(node(f"{id}.more", "section", *why, *others, head=[t(capital(title), "muted")], collapsible=True, collapsed=True))
         return node(id, "card", *lines, tone="warning", icon="question", head=f"{self.project(d['run'])}: decision {d['id'][1:]} for you",
-                    meta=f"asked {self.ago(d['at'])}" if d.get("at") else None)
+                    meta=f"asked {self.ago(d['at'])}" if d.get("at") else None, **self.half())
+
+    def half(self):
+        return {"grow": 1, "basis": 0} if self.wide else {}
 
     def advised(self, d):
         id = f"ask{d['key']}"
         return node(id, "card", text(f"{id}.q", t(d.get("question", ""))), icon="clock", head=f"{self.project(d['run'])}: decision {d['id'][1:]}",
-                    meta="Fable and Neon are looking at it")
+                    meta="Fable and Neon are looking at it", **self.half())
 
     def advice(self, d):
         options, said = d.get("options") or [], {}
@@ -630,7 +1051,7 @@ class View:
 
     def place_and_model(self, w):
         facts = [self.host_name(w["host"]) if w.get("host") else None, model_label(w["model"]) if w.get("model") else None]
-        return [t(" · ".join(filter(None, facts)), "muted"), *self.memory(w)]
+        return "".join(f" · {fact}" for fact in facts if fact)
 
     def memory(self, w):
         context = w.get("context") or {}
@@ -664,48 +1085,119 @@ class View:
             workers, tone = (f"offline for {span(self.seconds_since(host['at']))}", "error") if host.get("at") else ("not connected yet", "muted")
         full = [f"{label} {host[field]:.0%}" for field, label in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "Disk"))
                 if host.get("online") and (host.get(field) or 0) >= 0.75]
-        return node(id, "row", node(f"{id}.i", "icon", name=self.machine_icon(key), tone="error" if tone == "error" else "muted", basis="content"),
-                    text(f"{id}.n", t(host["name"]), truncate="end", grow=1, basis=0),
-                    text(f"{id}.f", t(", ".join(full), "warning"), wrap="none", basis="content") if full else None,
-                    text(f"{id}.w", t(workers, tone), wrap="none", basis="content"), gap="sm", align="center")
+        history = host.get("history") or []
+        size = max(1, len(history) // POINTS_IN_A_SMALL_TREND)
+        trend = [{"value": round(100 * sum(part) / len(part))} for part in (list(map(lambda v: v or 0, history[i:i + size])) for i in range(0, len(history), size))]
+        one_line = self.cols >= ROOM_FOR_EVERY_BAR
+        icon = node(f"{id}.i", "icon", name=self.machine_icon(key), tone="error" if tone == "error" else "muted", basis="content")
+        name = text(f"{id}.n", t(host["name"]), truncate="end", grow=1, basis=0)
+        work = text(f"{id}.w", t(workers, tone), role="board.number", min={"w": "9ch"}, wrap="none", basis="content")
+        warning = text(f"{id}.f", t(", ".join(full), "warning"), wrap="none", basis="content") if full else None
+        battery = self.small_battery(f"{id}.b", key) if host.get("online") else None
+        size = {"basis": "16ch"} if one_line else {"grow": 1, "basis": 0}
+        spark = node(f"{id}.s", "chart", kind="spark", series=trend, min=0, max=100, **size) if trend and host.get("online") else None
+        if one_line:
+            return node(id, "row", icon, name, warning, battery, spark, work, gap="md", align="center")
+        readings = node(f"{id}.r", "row", battery, warning, spark, gap="md", align="center") if battery or warning or spark else None
+        return node(id, "row", icon, node(f"{id}.c", "col", node(f"{id}.h", "row", name, work, gap="md", align="center"), readings, gap="xs", grow=1, basis=0),
+                    gap="md", align="start")
+
+    def battery(self, key):
+        reading = self.data.get("battery", {}).get(key)
+        return reading if reading and self.seconds_since(reading["at"]) < BATTERY_OLD_AFTER else None
+
+    def small_battery(self, id, key):
+        battery = self.battery(key)
+        if not battery:
+            return None
+        level, power, tone = f"{battery['level']:.0%}", battery["power"], battery_tone(battery)
+        # an icon without a name keeps its place empty, so that the numbers of all machines stay in one column
+        sign = node(f"{id}.s", "icon", name=POWER_ICONS.get(power, ""), tone=tone or "muted", basis="content")
+        return node(id, "row", battery_picture(f"{id}.p", battery), text(f"{id}.l", t(level, tone or "muted"), role="board.number", min={"w": "4ch"}, wrap="none"), sign,
+                    gap="sm", align="center", basis="content", title=f"Battery {level}" + (f", {power}" if power else ""))
 
     def machine_icon(self, key):
         return "monitor" if key == "air" else "laptop"
 
     def machine(self, key):
         host, here = self.hosts[key], self.workers_on(key)
-        frame = {"head": [t(host["name"], "strong")], "icon": self.machine_icon(key), "grow": 1, "basis": 0, "min": {"w": "34ch"}}
+        frame = {"head": [t(host["name"], "strong")], "icon": self.machine_icon(key), **self.half()}
         if not host.get("online"):
             return self.offline_machine(key, host, here, frame)
-        details = {"cpu": count(host["cores"], "core") if host.get("cores") else "", "ram": f"{host['ramGB']:.0f} GB" if host.get("ramGB") else "",
-                   "disk": f"{host['freeGB']:.0f} GB free" if host.get("freeGB") is not None else ""}
+        details = {"ram": f"{host['ramGB']:.0f} GB" if host.get("ramGB") else "", "disk": f"{host['freeGB']:.0f} GB free" if host.get("freeGB") is not None else ""}
         bars = [self.bar(f"{key}.{field}", icon, label, host.get(field), details[field])
-                for field, icon, label in (("cpu", "cpu", "CPU"), ("ram", "layers", "RAM"), ("disk", "database", "Disk"))]
-        return node(key, "card", *bars, self.cpu_chart(key, host), *[self.machine_worker(key, w) for w in here],
+                for field, icon, label in (("ram", "layers", "RAM"), ("disk", "database", "Disk"))]
+        bars.append(self.battery_bar(f"{key}.battery", key))
+        team = node(f"{key}.team", "col", *[self.machine_worker(key, w) for w in here], gap="sm") if here else None
+        return node(key, "card", self.cpu_chart(key, host), node(f"{key}.bars", "col", *bars, gap="sm"), team,
                     meta=count(len(here), "worker") if here else "free", **frame)
 
     def offline_machine(self, key, host, here, frame):
         seen = host.get("at")
         lines = [text(f"{key}.off", t(f"Last seen at {clock(seen)}. Overdrive keeps trying to reach it.", "muted"))] if seen else []
+        # however old it is: an empty battery may be why the machine is offline
+        battery = self.data.get("battery", {}).get(key)
+        if battery:
+            lines.append(text(f"{key}.battery", t(f"Battery at {clock(battery['at'])}: {', '.join(filter(None, (format(battery['level'], '.0%'), battery['power'])))}.", "muted")))
         if here:
             lines.append(text(f"{key}.on", t(f"{count(len(here), 'worker')} there: {', '.join(map(title_of, here))}")))
         return node(key, "card", *lines, tone="error" if seen else None,
                     meta=f"offline for {span(self.seconds_since(seen))}" if seen else "not connected yet", **frame)
 
     def bar(self, id, icon, label, value, detail):
+        return self.bar_row(id, node(f"{id}.i", "icon", name=icon, tone="muted", basis="content"), label, value,
+                            text(f"{id}.d", t(detail, "muted"), wrap="none", min={"w": "11ch"}), thresholds={"warn": 0.75, "bad": 0.9})
+
+    def bar_row(self, id, picture, label, value, detail, **color):
         known = value is not None
-        return node(id, "row", node(f"{id}.i", "icon", name=icon, tone="muted", basis="content"), text(f"{id}.l", t(label), min={"w": "5ch"}),
-                    node(f"{id}.m", "meter", value=round(value, 2) if known else None, size="md", thresholds={"warn": 0.75, "bad": 0.9},
-                         label=f"{value:.0%}" if known else "–", grow=1),
-                    text(f"{id}.d", t(detail, "muted"), wrap="none", min={"w": "11ch"}), gap="sm", align="center")
+        return node(id, "row", picture, text(f"{id}.l", t(label), min={"w": "6ch"}),
+                    node(f"{id}.m", "meter", value=round(value, 2) if known else None, size="md", label=f"{value:.0%}" if known else "–", grow=1,
+                         role="board.share", **color),
+                    detail, gap="sm", align="center")
+
+    def battery_bar(self, id, key):
+        battery = self.battery(key)
+        if not battery:
+            return None
+        power, tone = battery["power"], battery_tone(battery)
+        sign = node(f"{id}.s", "icon", name=POWER_ICONS[power], tone=tone or "muted", basis="content") if power in POWER_ICONS else None
+        detail = node(f"{id}.d", "row", sign, text(f"{id}.w", t(power or "", tone or "muted"), wrap="none"), gap="xs", align="center", min={"w": "11ch"})
+        return self.bar_row(id, battery_picture(f"{id}.i", battery), "Battery", battery["level"], detail, tone=tone)
+
+    def cpu_minutes(self):
+        """The first minute that the CPU charts show, and the minutes in one point. All machines share one scale."""
+        known = [min(minutes) for key, minutes in self.data["cpu"].items() if key in self.hosts and minutes]
+        first = max(min(known, default=math.inf), int((self.now - RANGES[self.range][4]) // 60))
+        return first, max(1, math.ceil((self.now / 60 - first) / POINTS_IN_A_CPU_LINE)) if known else 1
 
     def cpu_chart(self, key, host):
+        """A value that rises and falls: a line. A gap is a time without readings."""
+        first, step = self.cpu_minutes()
+        if self.now / 60 - first < ENOUGH_MINUTES_OF_CPU:
+            return self.cpu_of_two_minutes(key, host)
+        points = [[] for _ in range(first // step, int(self.now / 60) // step + 1)]
+        for minute, cpu in self.data["cpu"].get(key, {}).items():
+            if first <= minute <= self.now / 60:
+                points[minute // step - first // step].append(cpu)
+        values = [round(100 * sum(part) / len(part)) if part else None for part in points]
+        load = round(100 * (host.get("cpu") or 0))
+        cores = f"  {count(host['cores'], 'core')}" if host.get("cores") else ""
+        chart = node(f"{key}.chart", "chart", kind="line", size="md", series=values, min=0, max=100, unit="%",
+                     token="error" if load >= 90 else "warning" if load >= 75 else "accent",
+                     labels=[clock(first * 60000), *[""] * (len(values) - 2), "now"], aria=f"CPU use since {clock(first * 60000)}")
+        return node(f"{key}.load", "col", text(f"{key}.cpu", t("CPU"), t(cores, "muted")), chart, gap="sm")
+
+    def cpu_of_two_minutes(self, key, host):
         history = [round(100 * (sample or 0)) for sample in host.get("history") or []]
-        if len(history) < 2 or max(history) < BUSY_ENOUGH_FOR_A_CHART:
-            return None
-        oldest = span(len(history) * SECONDS_PER_HISTORY_SAMPLE)
-        return node(f"{key}.chart", "chart", kind="line", size="sm", series=history, min=0, max=100, unit="%", last=False,
-                    labels=[f"CPU {oldest} ago", *[""] * (len(history) - 2), "now"], aria=f"CPU over the last {oldest}")
+        cores = f"  {count(host['cores'], 'core')}" if host.get("cores") else ""
+        head = text(f"{key}.cpu", t("CPU"), t(cores, "muted"))
+        if len(history) < 2:
+            return node(f"{key}.load", "col", head, text(f"{key}.quiet", t("No reading yet.", "muted")), gap="sm")
+        oldest, load = span(len(history) * SECONDS_PER_HISTORY_SAMPLE), history[-1]
+        chart = node(f"{key}.chart", "chart", kind="line", size="md", series=history, min=0, max=100, unit="%",
+                     token="error" if load >= 90 else "warning" if load >= 75 else "accent", labels=[f"{oldest} ago", *[""] * (len(history) - 2), "now"],
+                     aria=f"CPU use over the last {oldest}")
+        return node(f"{key}.load", "col", head, chart, gap="sm")
 
     def machine_worker(self, key, w):
         id, trouble = f"{key}.w:{w['key']}", self.trouble(w)
@@ -716,33 +1208,111 @@ class View:
 
     def devices(self):
         cards = [self.machine(key) for key in self.hosts]
-        return [node("machines", "row" if self.wide else "col", *cards, gap="md", align="start" if self.wide else None), self.cleanup()]
+        use = [self.workers_over_time(), self.time_by_machine(), self.cleanup()]
+        known = self.now - self.used_from()
+        since = text("devices.scope", t(f"since {clock(self.used_from() * 1000)}", "muted"), wrap="none", basis="content") if known < RANGES[self.range][4] else None
+        head = text("devices.head", t(RANGES[self.range][3], "title"), wrap="none", grow=1)
+        bar = node("devices.bar", "row", head, since, node("devices.key", "kbd", keys=["r"], basis="content") if self.wide else None, self.range_control(),
+                   gap="md", align="center", wrap=not self.wide or None)
+        return [bar, node("machines", "row" if self.wide else "col", *cards, gap="md", align="stretch" if self.wide else None, role="board.rise"),
+                node("use", "row" if self.wide else "col", *use, gap="charts" if self.wide else "lg", align="start" if self.wide else None, role="board.rise2")]
+
+    def range_control(self):
+        items = [{"id": id, "label": words if self.wide else short, "title": "Press r for the next range, R for the one before"}
+                 for id, (words, short, *_) in RANGES.items()]
+        return node("range", "tabs", variant="segmented", active=self.range, items=items, basis="content")
+
+    def used_from(self):
+        """The Devices tab shows the range that the owner picked, or less when the runs are younger."""
+        return max(self.timeline_start(), self.now - RANGES[self.range][4])
+
+    def workers_that_ran(self):
+        start = self.used_from()
+        return [(w["host"], max(start, self.worked_from(w)), self.worked_until(w)) for w in self.workers.values()
+                if w.get("startedAt") and w.get("host") in self.hosts and w.get("role") != ORCHESTRATOR and self.worked_until(w) > start]
+
+    def workers_over_time(self):
+        """An amount in each period, and where: stacked bars."""
+        ran = self.workers_that_ran()
+        if not ran:
+            return None
+        starts, step, every = self.steps(self.used_from())
+        series = [{"label": self.host_name(key), "values": [self.average_workers(ran, key, at, step) for at in starts]}
+                  for key in self.hosts]
+        chart = node("busy.c", "chart", kind="bars", stacked=True, size="md", unit="workers", labels=clock_labels(starts, step, every, self.now), series=series)
+        part = titled("busy.time", "Workers", f"on average, every {span(step).replace(' 00m', '')}", chart, 5 if self.cols >= ROOM_FOR_EVERY_BAR else 4, self.wide)
+        return with_cards(part, starts, stacked_cards(series, starts, step, self.now, lambda value: f"{value:.1f}", lambda _: "workers on average", "No worker was running"))
+
+    def average_workers(self, ran, key, start, step):
+        """A worker that takes over from another one within a bar counts for its own part of the time."""
+        stop = min(start + step, self.now)
+        worked = sum(max(0, min(end, stop) - max(begin, start)) for host, begin, end in ran if host == key)
+        return round(worked / max(1, stop - start), 1)
+
+    def time_by_machine(self):
+        """Parts of a whole: a donut."""
+        hours = {key: sum(end - begin for host, begin, end in self.workers_that_ran() if host == key) / 3600 for key in self.hosts}
+        whole = sum(hours.values())
+        if not whole:
+            return None
+        most = max(hours, key=hours.get)
+        series = [{"label": self.host_name(key), "value": round(spent, 1), "title": f"{self.host_name(key)}: {span(spent * 3600)}"} for key, spent in hours.items()]
+        chart = node("spent.time.c", "chart", kind="donut", size="md", unit="h", series=series, total=f"{hours[most] / whole:.0%}", caption=self.host_name(most))
+        return titled("spent.time", "Work time", "hours of all workers", chart, 4 if self.cols >= ROOM_FOR_EVERY_BAR else 5, self.wide)
 
     def cleanup(self):
+        """What the workers started or made, and what is still there."""
         owned = list(self.data["owned"].values())
-        kinds = [o.get("kind") for o in owned if o.get("state") == "open"]
-        removed = sum(o.get("state") == "removed" for o in owned)
-        parts = [count(kinds.count(kind), *OWNED_WORDS.get(kind, ("other thing",))) for kind in dict.fromkeys(kinds)]
         if not owned:
             return None
-        words = f"{', '.join(parts)} in use, removed when their task ends" if kinds else "nothing left to remove"
-        done = f" · {removed} removed" if removed else ""
-        kept = [text(f"kept{o['key']}", t("Kept: ", "warning"), t(o.get("note") or str(o.get("ref")), "muted"))
-                for o in owned if o.get("state") == "kept"]
-        return node("cleanup", "col", self.item("cleanup.now", ("trash", "muted"), [t("Cleanup", "strong")], [t(capital(words) + done, "muted")]), *kept, gap="xs")
+        open_ones, removed = [o for o in owned if o.get("state") == "open"], sum(o.get("state") == "removed" for o in owned)
+        kept = {}
+        for o in owned:
+            if o.get("state") == "kept":
+                kept.setdefault((o.get("kind"), o.get("host"), o.get("note") or "no reason given"), []).append(str(o.get("ref")))
+        kept_ones = sum(map(len, kept.values()))
+        parts = [{"value": n / len(owned), "token": token, "label": f"{n} {words}"}
+                 for n, token, words in ((len(open_ones), "accent", "in use"), (kept_ones, "warning", "kept"), (removed, "muted", "removed")) if n]
+        lines = [node("cleanup.m", "meter", parts=parts, size="lg")]
+        if open_ones:
+            lines.append(self.cleanup_line("open", "accent", f"{self.things(o.get('kind') for o in open_ones)} in use", "removed when their task ends"))
+        for i, ((kind, host, note), refs) in enumerate(kept.items()):
+            where = f" on {self.host_name(host)}" if host else ""
+            lines.append(self.cleanup_line(f"kept{i}", "warning", f"{self.things([kind] * len(refs))} kept{where}", note, "\n".join(refs)))
+        if removed:
+            lines.append(self.cleanup_line("removed", "muted", f"{removed} removed", None))
+        return titled("cleanup", "Cleanup", "what the workers started or made", node("cleanup.rows", "col", *lines, gap="md"), 4, self.wide)
+
+    def things(self, kinds):
+        kinds = list(kinds)
+        return ", ".join(count(kinds.count(kind), *OWNED_WORDS.get(kind, ("other thing",))) for kind in dict.fromkeys(kinds))
+
+    def cleanup_line(self, id, tone, words, why, title=None):
+        id = f"cleanup.{id}"
+        return node(id, "row", text(f"{id}.dot", t("●", tone), basis="content", wrap="none"),
+                    text(f"{id}.w", t(words), t(f"  {why}" if why else "", "muted"), grow=1, basis=0), gap="sm", title=title)
 
     def models(self):
-        read_at = (self.data["limits"].get("all") or {}).get("at")
-        note = t("  shared by all machines", "muted")
-        if read_at and self.seconds_since(read_at) >= LIMITS_OLD_AFTER:
-            note = t(f"  last read {self.ago(read_at)}", "warning")
-        limits = self.provider_cards() or [text("limits.none", t("No reading yet.", "muted"))]
-        layout = {"gap": "lg", "wrap": True, "align": "start"} if self.wide else {"gap": "lg"}
-        return [text("limits.head", t("Limits", "title"), note), node("limits", "row" if self.wide else "col", *limits, **layout),
-                text("models.head", t("Models", "title"), t("  active runs, all machines, at API prices", "muted")), self.model_list()]
+        return ModelsTab(self).body()
 
-    def provider_cards(self):
-        return [self.provider_card(provider, items) for provider, items in self.limits_by_provider().items()]
+    def side_by_side(self, id, *cards):
+        return node(id, "row" if self.wide else "col", *cards, gap="md", align="stretch" if self.wide else None)
+
+    def worker_title(self, key):
+        worker = self.workers.get(key)
+        return title_of(worker) if worker else key.rpartition("/")[2]
+
+    def replies_in_a_row(self):
+        """The newest replies first. Replies that a worker got from one model without a break share a row."""
+        rows = []
+        for r in reversed(self.replies):
+            if rows and (rows[-1][0]["worker"], rows[-1][0]["model"]) == (r["worker"], r["model"]):
+                rows[-1].append(r)
+            elif len(rows) == LATEST_REPLIES:
+                break
+            else:
+                rows.append([r])
+        return rows
 
     def limits_by_provider(self):
         by_provider = {provider: [] for provider in PROVIDERS}
@@ -751,15 +1321,9 @@ class View:
                 by_provider.setdefault(item["provider"], []).append(item)
         return {provider: items for provider, items in by_provider.items() if items}
 
-    def provider_card(self, provider, items):
-        id = f"p:{provider}"
-        name, icon = provider_look(provider)
-        size = {"grow": 1, "basis": 0.3, "min": {"w": "34ch"}} if self.wide else {}
-        words, tone = self.how_it_is_going(items)
-        shortest_first = sorted(items, key=lambda item: item.get("spanMs") or math.inf)
-        return node(id, "card", node(f"{id}.state", "badge", text=words, tone=tone),
-                    node(f"{id}.windows", "col", *map(self.limit, shortest_first), gap="md"),
-                    icon=icon, head=[t(name, "strong")], end=f"{id}.state", **size)
+    @staticmethod
+    def name_spans(name, in_use):
+        return [{**t(name, "strong"), "fx": "shimmer"}, t("  in use", "accent")] if in_use else [t(name, "strong")]
 
     def how_it_is_going(self, items):
         fullest = max(item["used"] for item in items)
@@ -771,107 +1335,119 @@ class View:
             return "Going fast", "warning"
         return "Plenty left", "success"
 
-    def limit(self, item):
-        id, used, claude = f"l:{item['provider']}:{item['id']}", item["used"], item["provider"] == "anthropic"
-        name = capital(WINDOW_NAMES.get(item["id"], item.get("label") or item["id"]))
-        marks = [{"at": CLAUDE_HOLD, "tone": "warning", "title": "Claude workers pause here"}] if claude else None
-        return node(id, "col",
-                    node(f"{id}.h", "row", text(f"{id}.n", t(name)), text(f"{id}.l", t(f"{max(0, 1 - used):.0%} left", "strong")), justify="between"),
-                    node(f"{id}.m", "meter", value=used, size="md", thresholds={"warn": 0.75, "bad": CLAUDE_HOLD}, marks=marks),
-                    node(f"{id}.s", "row", text(f"{id}.r", t(self.resets(item), "muted")), self.pace(item, claude), justify="between"), gap="xs")
+    def passed(self, item):
+        """How much of the time until the reset is over, from 0 to 1."""
+        whole, resets = item.get("spanMs") or (MONTH_MS if item["id"] == "monthly" else None), item.get("resetsAt")
+        return 1 - (resets - self.now * 1000) / whole if whole and resets else None
 
     def projected_use(self, item):
-        whole, resets = item.get("spanMs"), item.get("resetsAt")
-        if not whole or not resets:
-            return None
-        passed = 1 - (resets - self.now * 1000) / whole
-        enough_to_judge = 0.1 < passed <= 1
+        passed = self.passed(item)
+        enough_to_judge = passed is not None and 0.1 < passed <= 1
         return item["used"] / passed if enough_to_judge else None
 
-    def pace(self, item, claude):
-        id, used, projected = f"l:{item['provider']}:{item['id']}.p", item["used"], self.projected_use(item)
-        if claude and used >= CLAUDE_HOLD:
-            return text(id, t("workers paused until then", "warning"))
-        if projected is None:
-            return None
-        if claude and projected >= CLAUDE_HOLD:
-            seconds_to_pause = item["spanMs"] / 1000 * (CLAUDE_HOLD - used) / projected
-            return text(id, t(f"on pace to pause in {span(seconds_to_pause)}", "warning"))
-        return text(id, t(f"on pace to use {min(projected, 9.99):.0%}", "warning" if projected >= CLAUDE_HOLD else "muted"))
-
-    def model_list(self):
-        models = sorted(self.data["model"].values(), key=lambda m: -(m.get("cost") or 0))
-        if not models:
-            return node("models.none", "empty", variant="inline", icon="chart", text="No model has answered yet.")
-        spent = sum(m.get("cost") or 0 for m in models)
-        facts = [self.model_facts(m, spent) for m in models]
-        return self.model_table(facts) if self.wide else node("models.list", "col", *map(self.model_block, facts), gap="lg")
-
-    def model_facts(self, m, spent):
-        read = (m.get("input") or 0) + (m.get("cached") or 0)
-        speed = f"{1000 * (m.get('genTokens') or 0) / m['genMs']:.0f} tok/s" if m.get("genMs") else "–"
-        first = f"{(m.get('ttftMs') or 0) / m['ttftN'] / 1000:.1f}s" if m.get("ttftN") else "–"
-        name = NAMES_WITHOUT_PROVIDER.get(m.get("model"), m.get("model") or "unknown")
-        return {"name": name, "icon": MODEL_ICONS.get(name, "sparkle"), "speed": speed, "value": dollars(m.get("cost")),
-                "requests": f"{m.get('requests') or 0:,}", "share": round((m.get("cost") or 0) / spent, 3) if spent else 0, "first": first,
-                "cached": f"{(m.get('cached') or 0) / read:.0%}" if read else "–", "errors": f"{m.get('errors') or 0:,}"}
-
-    def model_table(self, facts):
-        columns = [("name", "Model", 9), ("speed", "Speed", 8), ("value", "Value", 7), ("requests", "Requests", 6), ("share", "Share", 2),
-                   ("first", "First reply", 4), ("cached", "Cached", 3), ("errors", "Errors", 5)]
-        cols = []
-        for id, head, priority in columns:
-            layout = {} if id in ("name", "share") else {"align": "end", "mono": True}
-            cols.append({"id": id, "head": head, "priority": priority, "grow": 1, **layout})
-        rows = []
-        for f in facts:
-            drawn = {"name": {"text": [t(f["name"], "strong")], "icon": f["icon"]},
-                     "share": {"meter": {"value": f["share"], "title": f"{f['share']:.0%} of the value"}},
-                     "errors": [t(f["errors"], "muted" if f["errors"] == "0" else "error")]}
-            shown = {id: f[id] for id, _, _ in columns}
-            rows.append({"id": f["name"], "cells": {**shown, **drawn}})
-        return node("models.table", "table", cols=cols, rows=rows)
-
-    def model_block(self, f):
-        id = f"m:{f['name']}"
-        known = [f"{f['requests']} requests", f["speed"], f"first reply {f['first']}", f"{f['cached']} cached"]
-        facts = [t(" · ".join(fact for fact in known if "–" not in fact), "muted")]
-        if f["errors"] != "0":
-            facts.append(t(f" · {f['errors']} {'error' if f['errors'] == '1' else 'errors'}", "error"))
-        numbers = node(f"{id}.c", "col",
-                       node(f"{id}.h", "row", text(f"{id}.n", t(f["name"], "strong")), text(f"{id}.v", t(f["value"], "mono")), justify="between"),
-                       node(f"{id}.m", "meter", value=f["share"], size="md", title=f"{f['share']:.0%} of the value"), text(f"{id}.f", *facts),
-                       gap="xs", grow=1, basis=0)
-        return node(id, "row", node(f"{id}.i", "avatar", icon=f["icon"], title=f["name"]), numbers, gap="md", align="start")
-
     def log(self):
-        size = {"grow": 1, "basis": 0} if self.wide else {}
-        news = node("news", "col", text("news.head", t("Activity", "title")), *self.event_rows(), gap="sm", **size)
+        self.counted = [event for event in self.data["events"] if event["type"] not in EVENTS_THAT_SAY_NOTHING_NEW]
         side = [*self.night_decisions(), *self.finished_requests()]
-        if not side or not self.wide:
-            return [self.code_health(), news, *side]
-        return [self.code_health(), node("wide", "row", news, node("side", "col", *side, gap="lg", **size), gap="lg", align="start")]
+        if not self.wide:
+            return [self.log_charts(), self.code_health(), self.activity(), *side]
+        size = {"grow": 2, "basis": 0}
+        return [self.log_charts(), self.code_health(),
+                node("wide", "row", self.activity(grow=3, basis=0), node("side", "col", *side, gap="lg", **size) if side else None,
+                     gap="charts", align="start", role="board.rise3")]
+
+    def log_charts(self):
+        charts = [chart for chart in (self.what_happened(), self.checks_passed(), self.tasks_over_time()) if chart]
+        return node("log.charts", "row" if self.wide else "col", *charts, gap="charts" if self.wide else "lg",
+                    align="start" if self.wide else None, role="board.rise") if charts else None
+
+    def steps(self, start):
+        """The bars from a time until now: when each starts, how long it is, and the time between two labels."""
+        start = min(start, self.now)
+        length = self.now - start
+        step, every = next(((step, every) for limit, step, every in POINTS if length <= limit), POINTS[-1][1:])
+        step *= 1 if self.cols >= ROOM_FOR_EVERY_BAR else 2
+        while length / every > (6 if self.cols >= ROOM_FOR_EVERY_BAR else 3):
+            every *= 2
+        first = int(start // step)
+        return [(first + i) * step for i in range(int(self.now // step) - first + 1)], step, every
+
+    def what_happened(self):
+        """An amount in each period, by kind: stacked bars."""
+        times = [(to_ms(event["ts"]) / 1000, EVENT_KINDS.get(event["type"], "work")) for event in self.counted]
+        times = [(at, kind) for at, kind in times if self.now - at <= LONGEST_TIMELINE]
+        if not times:
+            return None
+        starts, step, every = self.steps(min(at for at, _ in times))
+        series = []
+        for id, (label, token) in KINDS_OF_EVENTS.items():
+            values = [0] * len(starts)
+            for at, kind in times:
+                if kind == id:
+                    values[max(0, min(int((at - starts[0]) // step), len(starts) - 1))] += 1
+            series.append({"label": label, "values": values, **({"token": token} if token else {})})
+        chart = node("happened.c", "chart", kind="bars", stacked=True, size="md", labels=clock_labels(starts, step, every, self.now), series=series)
+        part = titled("happened", "What happened", f"events every {span(step).replace(' 00m', '')}", chart, 5, self.wide)
+        return with_cards(part, starts, stacked_cards(series, starts, step, self.now, str, lambda whole: "event" if whole == 1 else "events", "Nothing happened"))
+
+    def checks_passed(self):
+        """Parts of a whole: a donut."""
+        tones = [tone for name in self.checked_work() for _, tone in self.health_checks(name)]
+        if not tones:
+            return None
+        passed = tones.count("success")
+        series = [{"label": "Passed", "value": passed, "token": "success"}, {"label": "To fix or redo", "value": tones.count("warning"), "token": "warning"},
+                  {"label": "Not checked yet", "value": tones.count("muted"), "token": "muted"}]
+        chart = node("checks.c", "chart", kind="donut", size="md", series=series, total=f"{passed / len(tones):.0%}", caption="passed")
+        return titled("checks", "Checks", "of the latest work", chart, 4, self.wide)
+
+    def tasks_over_time(self):
+        """Two values that rise, and the gap between them: lines."""
+        tasks = [r for r in self.data["request"].values() if r.get("state") != "dropped" and r.get("at")]
+        if not tasks:
+            return None
+        asked = [to_ms(r["at"]) / 1000 for r in tasks]
+        done = [to_ms(r["doneAt"]) / 1000 for r in tasks if r.get("state") == "done" and r.get("doneAt")]
+        starts, step, _ = self.steps(max(min(asked), self.now - LONGEST_TIMELINE))
+        ends = [min(start + step, self.now) for start in starts]
+        series = [{"label": label, "values": [sum(at <= end for at in times) for end in ends], "token": token}
+                  for label, times, token in (("Asked", asked, "muted"), ("Finished", done, "success"))]
+        chart = node("tasks.time.c", "chart", kind="line", size="md", min=0, max=len(tasks), series=series,
+                     labels=[clock(starts[0] * 1000), *[""] * (len(starts) - 2), "now"])
+        return titled("tasks.time", "Tasks", f"{len(done)} finished of {len(tasks)}", chart, 4, self.wide)
+
+    def activity(self, **size):
+        items = [{"id": id, "label": label, "title": "Press f for the next, F for the one before"} for id, label in SHOWN_EVENTS.items()]
+        pick = node("show", "tabs", variant="segmented", active=self.show, items=items, basis="content")
+        head = node("news.bar", "row", text("news.head", t("Activity", "title"), basis="content", wrap="none", **({"grow": 1} if self.wide else {})),
+                    node("news.key", "kbd", keys=["f"], basis="content") if self.wide else None, pick, gap="md", align="center", wrap=not self.wide or None)
+        return node("news", "col", head, *self.event_rows(), gap="sm", **size)
+
+    def checked_work(self):
+        checked = {**self.data["gate"], **self.data["verdict"], **self.data["live"]}
+        return sorted((name for name in checked if self.workers.get(name, {}).get("role", "worker") == "worker"),
+                      key=lambda name: to_ms(checked[name].get("at") or 0), reverse=True)
 
     def code_health(self):
-        gates, verdicts, lives = self.data["gate"], self.data["verdict"], self.data["live"]
-        checked = {**gates, **verdicts, **lives}
-        names = sorted((n for n in checked if self.workers.get(n, {}).get("role", "worker") == "worker"), key=lambda name: to_ms(checked[name].get("at") or 0), reverse=True)
+        checks = [(name, self.health_checks(name)) for name in self.checked_work()]
         patterns = [p for p in self.data["pattern"].values() if p.get("state") == "open"]
-        if not names and not patterns:
+        if not checks and not patterns:
             return None
-        checks = [(name, self.health_checks(name)) for name in names]
         recent, older = checks[:UNFOLDED_HEALTH_ROWS], checks[UNFOLDED_HEALTH_ROWS:]
-        parts = self.health_rows("health.recent", recent) if recent else []
-        if older:
-            parts.append(node("health.older", "section", *self.health_rows("health.rest", older), head=[t(f"{len(older)} older", "muted")],
-                              collapsible=True, collapsed=True))
-        note = t(f"  {count(len(patterns), 'bad pattern')} to fix", "warning") if patterns else t("  no bad patterns open", "muted")
-        return node("health", "col", text("health.head", t("Code health", "title"), note), *parts, self.pattern_list(patterns), gap="md")
+        rest = node("health.older", "section", *(self.health_row(*check) for check in older), head=[t(f"{len(older)} older", "muted")],
+                    collapsible=True, collapsed=True) if older else None
+        size = (lambda grow: {"grow": grow, "basis": 0}) if self.wide else lambda grow: {}
+        health = node("health", "col", text("health.head", t("Code health", "title")), *(self.health_row(*check) for check in recent), rest,
+                      gap="md", **size(3)) if checks else None
+        return node("quality", "row" if self.wide else "col", health, self.pattern_list(patterns, **size(2)),
+                    gap="charts" if self.wide else "lg", align="start" if self.wide else None, role="board.rise2")
 
-    def pattern_list(self, patterns):
+    def pattern_list(self, patterns, **size):
         if not patterns:
             return None
-        return node("patterns", "section", *map(self.pattern, patterns), head=[t(count(len(patterns), "bad pattern"), "muted")], collapsible=True, collapsed=True)
+        shown, rest = patterns[:UNFOLDED_PATTERNS], patterns[UNFOLDED_PATTERNS:]
+        more = node("patterns.more", "section", *map(self.pattern, rest), head=[t(f"{len(rest)} more", "muted")], collapsible=True, collapsed=True) if rest else None
+        return node("patterns", "col", text("patterns.head", t("Bad patterns", "title"), t(f"  {len(patterns)} to fix", "warning")),
+                    *map(self.pattern, shown), more, gap="sm", **size)
 
     def health_checks(self, name):
         gate, verdict, live = (self.data[kind].get(name) for kind in ("gate", "verdict", "live"))
@@ -906,52 +1482,55 @@ class View:
             return "not tried live yet", "muted"
         return ("seen working live", "success") if live.get("head") == head else ("changed since the live check", "warning")
 
-    def health_rows(self, id, checks):
-        if not self.wide:
-            return [self.health_block(name, words) for name, words in checks]
-        cols = [{"id": id, "head": head, "grow": 1, "priority": priority} for id, head, priority in
-                (("work", "Work", 9), ("code", "Code", 8), ("tests", "Tests", 7), ("quality", "Quality", 6), ("live", "Live", 5))]
-        rows = [{"id": name, "cells": {"work": [t(title_of(self.workers.get(name) or {"name": name.partition("/")[2]}), "strong")],
-                                       **{col["id"]: {"text": capital(words), "dot": tone} for col, (words, tone) in zip(cols[1:], checked)}}}
-                for name, checked in checks]
-        return [node(id, "table", cols=cols, rows=rows)]
-
-    def health_block(self, name, checked):
-        id = f"health:{name}"
+    def health_row(self, name, checked):
+        """All four checks stay visible at every width. Hovering a check shows its words."""
+        id, title = f"health:{name}", title_of(self.workers.get(name) or {"name": name.partition("/")[2]})
         marks = [node(f"{id}.{label}", "row", node(f"{id}.{label}.i", "icon", name=CHECK_ICONS[tone], tone=tone, basis="content"),
                       text(f"{id}.{label}.t", t(label, "muted" if tone == "muted" else None), wrap="none", basis="content"),
-                      gap="xs", align="center", basis="content", title=capital(words)) for label, (words, tone) in zip(CHECK_NAMES, checked)]
+                      gap="xs", align="center", basis="content", min={"w": "9ch"} if self.wide else None, title=capital(words))
+                 for label, (words, tone) in zip(CHECK_NAMES, checked)]
         problems = [words for words, tone in checked if tone == "warning"]
-        return node(id, "col", text(f"{id}.n", t(title_of(self.workers.get(name) or {"name": name.partition("/")[2]}), "strong"), lines=2), node(f"{id}.c", "row", *marks, gap="lg", wrap=True),
-                    text(f"{id}.p", t(capital(", ".join(problems)), "warning")) if problems else None, gap="xs")
+        problem = text(f"{id}.p", t(capital(", ".join(problems)), "warning")) if problems else None
+        if self.wide:
+            line = node(f"{id}.c", "row", text(f"{id}.n", t(title, "strong"), truncate="end", grow=1, basis=0, title=title), *marks, gap="md", align="center")
+            return node(id, "col", line, problem, gap="xs")
+        return node(id, "col", text(f"{id}.n", t(title, "strong"), lines=2), node(f"{id}.c", "row", *marks, gap="lg", wrap=True), problem, gap="xs")
 
     def pattern(self, p):
-        id = f"pattern{p['key']}"
-        return node(id, "card", text(f"{id}.where", t(p.get("where", ""), "path"), truncate="middle"), text(f"{id}.why", t(capital(sentence(p.get("why"))), "muted")),
+        id, where = f"pattern{p['key']}", p.get("where", "")
+        file = [t(f"  {os.path.basename(where)}", "muted")] if self.cols >= ROOM_FOR_EVERY_BAR else []
+        return node(id, "section", text(f"{id}.where", t(where, "path"), truncate="middle", title=where), text(f"{id}.why", t(capital(sentence(p.get("why"))), "muted")),
                     text(f"{id}.fix", t("Fix: ", "strong"), t(sentence(p["fix"]))) if p.get("fix") else None,
-                    icon="bug", head=p.get("name", ""), meta=self.project(p["run"]) if len(self.runs) > 1 else None, collapsible=True, collapsed=True)
+                    head=[t(capital(p.get("name", ""))), *file], collapsible=True, collapsed=True)
 
     def event_rows(self):
         rows, day = [], None
-        for event in reversed([e for e in self.data["events"] if e["type"] not in EVENTS_THAT_SAY_NOTHING_NEW]):
+        events = [event for event in reversed(self.counted) if self.show in ("all", EVENT_KINDS.get(event["type"], "work"))][:EVENTS_LISTED]
+        for event in events:
             id, when = f"e{event['run']}/{event['seq']}", datetime.datetime.fromtimestamp(to_ms(event["ts"]) / 1000)
             if day and when.date() != day:
                 rows.append(node(f"before.{id}", "rule", label=[t(when.strftime("%A, %d %B"), "muted")]))
             day = when.date()
-            icon, tone = EVENT_ICONS.get(event["type"], PLAIN_EVENT_ICON)
-            about, words = self.about_whom(COMMIT.sub("", event["text"]), event["run"])
-            project = [t(self.project(event["run"]), "muted")] if len(self.runs) > 1 else []
-            named = [t(about, "strong")] if about else []
-            between = [t(" · ", "muted")] if about and project else []
-            who = [*named, *between, *project]
-            lines = [text(f"{id}.w", *who, truncate="end") if who else None, text(f"{id}.x", t(words, "muted" if about else None), lines=2)]
-            rows.append(node(id, "row", node(f"{id}.i", "icon", name=icon, tone=tone, basis="content"), node(f"{id}.c", "col", *lines, grow=1, basis=0),
-                             text(f"{id}.t", t(f"{when:%H:%M}", "muted mono"), basis="content", wrap="none"), gap="sm", align="start"))
+            rows.append(self.event_row(id, event, when))
         unfolded = UNFOLDED_EVENTS_WIDE if self.wide else UNFOLDED_EVENTS_NARROW
         if len(rows) > unfolded:
             older = node("news.older", "section", *rows[unfolded:], head=[t(f"{len(rows) - unfolded} older", "muted")], collapsible=True, collapsed=True)
             rows = [*rows[:unfolded], older]
-        return rows or [text("news.none", t("Nothing yet.", "muted"))]
+        return rows or [text("news.none", t("Nothing yet." if self.show == "all" else "Nothing of this kind yet.", "muted"))]
+
+    def event_row(self, id, event, when):
+        """One line on a wide pane. Hovering shows the project and all the words."""
+        icon, tone = EVENT_ICONS.get(event["type"], PLAIN_EVENT_ICON)
+        about, words = self.about_whom(COMMIT.sub("", event["text"]), event["run"])
+        everything = f"{self.project(event['run'])}: {event['text']}"
+        time_of_day = text(f"{id}.t", t(f"{when:%H:%M}", "muted mono"), basis="content", wrap="none")
+        mark = node(f"{id}.i", "icon", name=icon, tone=tone, basis="content")
+        if self.wide:
+            said = [text(f"{id}.w", t(about, "strong"), truncate="end", grow=1, basis=0)] if about else []
+            return node(id, "row", time_of_day, mark, *said, text(f"{id}.x", t(words, "muted" if about else None), truncate="end", grow=1, basis=0),
+                        gap="md", align="center", title=everything)
+        lines = [text(f"{id}.w", t(about, "strong"), truncate="end") if about else None, text(f"{id}.x", t(words, "muted" if about else None), lines=2)]
+        return node(id, "row", time_of_day, mark, node(f"{id}.c", "col", *lines, grow=1, basis=0), gap="sm", align="start", title=everything)
 
     def about_whom(self, words, run):
         titles = [title_of(w) for w in self.of_run("worker", run) if words.startswith(title_of(w) + " ")]
@@ -973,8 +1552,8 @@ class View:
         done.sort(key=lambda r: to_ms(r.get("doneAt") or 0), reverse=True)
         if not done:
             return []
-        rows = [self.item(f"done{r['key']}", ("check", "success"), [t(self.task_title(r))], [t(r["proof"], "muted")] if r.get("proof") else None, lines=2)
-                for r in done]
+        rows = [node(f"done{r['key']}", "col", node(f"done{r['key']}.h", "row", text(f"done{r['key']}.1", *self.task_words(r), truncate="end", grow=1, basis=0, title=self.task_title(r))),
+                     text(f"done{r['key']}.2", t(r["proof"], "muted"), lines=2, title=r["proof"]) if r.get("proof") else None, gap="xs") for r in done]
         return [node("requests", "col", text("requests.head", t("Finished tasks", "title"), t(f"  {len(done)}", "muted")), *rows, gap="md")]
 
     def item(self, id, icon, first_line, second_line=None, **props):
@@ -1012,6 +1591,248 @@ def parse(data):
     return messages, keys, data
 
 
+class ModelsTab:
+    """The limits, and what the models wrote in the range that the owner picked."""
+
+    def __init__(self, view):
+        self.v, self.range, self.wide, self.replies, self.now = view, view.range, view.wide, view.replies, view.now
+        self.times = [r["t"] / 1000 for r in self.replies]
+        self.missing = view.data.get("repliesMissing")
+        _, _, self.before, self.last, self.span = RANGES[self.range]
+        self.history = self.now - self.times[0] if self.times else 0
+        self.shown = min(self.span, self.history)
+        self.step, self.label_step = next(((step, label_step) for limit, step, label_step in POINTS if self.shown <= limit), POINTS[-1][1:])
+        self.in_range = self.between(self.shown, 0)
+        self.by_model = {}
+        for r in self.in_range:
+            self.by_model.setdefault(name_of(r["model"]), []).append(r)
+        self.in_use = {name_of(model) for model in view.in_use}
+        self.names = sorted(set(self.by_model) | self.in_use, key=lambda name: (-sum(map(tokens_used, self.by_model.get(name, []))), name))
+        self.first_step = int((self.now - self.shown) // self.step)
+        self.bars = int(self.now // self.step) - self.first_step + 1
+        used = {name_of(id): sum(m.get(kind) or 0 for kind in ("input", "output", "cached")) for id, m in view.data["model"].items()}
+        # Tern colors a chart by position, so every chart lists the models in this order, which does not depend on the range
+        self.all_models = sorted({*used, *map(name_of, {r["model"] for r in self.replies})}, key=lambda name: (-used.get(name, 0), name))
+
+    def between(self, older, newer):
+        return self.replies[bisect.bisect_left(self.times, self.now - older):bisect.bisect_right(self.times, self.now - newer)]
+
+    def in_steps(self, name, step=1):
+        """The replies of a model, sorted into the bars of the chart, or into points of several bars."""
+        parts = [[] for _ in range(-(-self.bars // step))]
+        for r in self.by_model.get(name, []):
+            parts[min(max(int(r["t"] / 1000 // self.step) - self.first_step, 0), self.bars - 1) // step].append(r)
+        return parts
+
+    def sums(self, replies):
+        timed = [r for r in replies if r.get("ttft") and (r.get("ms") or 0) - r["ttft"] >= ENOUGH_MS_FOR_A_SPEED]
+        ms, first = sum(r["ms"] - r["ttft"] for r in timed), [r["ttft"] for r in replies if r.get("ttft")]
+        return {"used": sum(map(tokens_used, replies)), "cached": sum(map(tokens_from_cache, replies)),
+                "written": sum(map(tokens_written, replies)), "value": sum((r.get("usage") or {}).get("cost") or 0 for r in replies), "replies": len(replies),
+                "speed": 1000 * sum(map(tokens_written, timed)) / ms if ms else None, "first": sum(first) / len(first) / 1000 if first else None,
+                "errors": sum(bool(r.get("error")) for r in replies)}
+
+    def limits(self):
+        v = self.v
+        read_at = (v.data["limits"].get("all") or {}).get("at")
+        old = read_at and v.seconds_since(read_at) >= LIMITS_OLD_AFTER
+        cards = [self.provider_card(p, items) for p, items in v.limits_by_provider().items()]
+        return [text("limits.old", t(f"Limits last read {v.ago(read_at)}", "warning")) if old else None,
+                v.side_by_side("limits", *cards) if cards else text("limits.none", t("No reading yet.", "muted"))]
+
+    def provider_card(self, provider, items):
+        v, id = self.v, f"p:{provider}"
+        name, icon = provider_look(provider)
+        words, tone = v.how_it_is_going(items)
+        shortest_first = sorted(items, key=lambda item: item.get("spanMs") or math.inf)
+        in_use = provider in {PROVIDER_OF.get(model) for model in v.in_use}
+        size = {"grow": len(items), "basis": 0, "min": {"w": "34ch"}} if self.wide else {}
+        return node(id, "card", node(f"{id}.state", "badge", text=words, tone=tone),
+                    node(f"{id}.windows", "row" if self.wide else "col", *map(self.limit, shortest_first), gap="lg", align="start" if self.wide else None),
+                    icon=icon, head=View.name_spans(name, in_use), end=f"{id}.state", tone="error" if tone == "error" else None, role="board.rise", **size)
+
+    def limit(self, item):
+        v = self.v
+        id, used, claude = f"l:{item['provider']}:{item['id']}", item["used"], item["provider"] == "anthropic"
+        name = capital(WINDOW_NAMES.get(item["id"], item.get("label") or item["id"]))
+        passed, projected = v.passed(item), v.projected_use(item) or 0
+        level = "error" if used >= CLAUDE_HOLD else "warning" if used >= 0.75 or projected >= CLAUDE_HOLD else None
+        marks = [{"at": round(min(max(passed, 0), 1), 3), "tone": "warning", "title": v.resets(item)}] if passed is not None else None
+        left = text(f"{id}.l", t(f"{max(0, 1 - used):.0%}", f"strong {level}" if level else "strong"), t(" left", "muted"), role="board.left", basis="content")
+        meter = node(f"{id}.m", "meter", value=used, size="md", thresholds={"warn": 0.75, "bad": CLAUDE_HOLD}, marks=marks)
+        pace = self.pace(item, claude)
+        if self.wide:
+            return node(id, "col", text(f"{id}.n", t(name, "muted"), truncate="end"), left, meter, pace, gap="sm", grow=1, basis=0)
+        return node(id, "col", text(f"{id}.n", t(name, "muted"), truncate="end"),
+                    node(f"{id}.r", "row", left, pace, gap="md", align="baseline", justify="between"), meter, gap="sm")
+
+    def pace(self, item, claude):
+        v = self.v
+        id, used, projected = f"l:{item['provider']}:{item['id']}.p", item["used"], v.projected_use(item)
+        stops_at = CLAUDE_HOLD if claude else 1
+        if claude and used >= stops_at:
+            return text(id, t(f"paused, {v.resets(item)}", "warning"))
+        if used >= 1:
+            return text(id, t(f"used up, {v.resets(item)}", "error"))
+        if projected is None:
+            return text(id, t("just started", "dim"))
+        if projected >= stops_at:
+            seconds = item["spanMs"] / 1000 * (stops_at - used) / projected
+            return text(id, t(f"{'pauses' if claude else 'runs out'} in {span(seconds)}", "warning"))
+        return text(id, t(f"on pace for {min(projected, 9.99):.0%}", "warning" if projected >= CLAUDE_HOLD else "muted"))
+
+    def day_and_clock(self, at):
+        yesterday = datetime.date.fromtimestamp(at) < datetime.date.fromtimestamp(self.now)
+        return f"{'yesterday ' if yesterday else ''}{clock(at * 1000)}"
+
+    def scope(self):
+        words = [f"since {self.day_and_clock(self.times[0])}"] if self.times and self.history < self.span else []
+        words += ["this Mac only"] if self.missing else []
+        why = "The replies of workers on other machines are not in these numbers. The limits count every machine." if self.missing else None
+        return text("activity.scope", t(", ".join(words), "muted"), wrap="none", basis="content", title=why) if words else None
+
+    def figures(self):
+        now, before = self.sums(self.in_range), self.sums(self.between(2 * self.span, self.span))
+        comparable = self.history >= 2 * self.span
+        def sub(words):
+            return f"{words} {self.before}" if comparable else "\u00a0"
+        cached = f"{now['cached'] / now['used']:.0%} cached" if now["used"] else ""
+        total_sub = ", ".join(words for words in (cached, sub(short_number(before["used"])).strip()) if words) or "\u00a0"
+        items = [{"label": "Total tokens", "value": short_number(now["used"]), "sub": total_sub},
+                 {"label": "Written", "value": short_number(now["written"]), "sub": sub(short_number(before["written"]))},
+                 {"label": "Replies", "value": f"{now['replies']:,}", "sub": sub(f"{before['replies']:,}")},
+                 {"label": "Value at API prices", "value": f"${now['value']:,.2f}", "sub": sub(f"${before['value']:,.2f}")}]
+        return node("figures", "stats", items=items, basis="content")
+
+    def toolbar(self):
+        key, gap = node("range.key", "kbd", keys=["r"], basis="content"), node("activity.gap", "row", grow=1)
+        if self.v.cols >= ROOM_FOR_EVERY_BAR:
+            return node("activity.bar", "row", self.figures(), gap, self.scope(), key, self.v.range_control(), gap="md", align="center", role="board.rise2")
+        return node("activity.bar", "col", node("activity.pick", "row", key if self.wide else None, self.v.range_control(), gap, self.scope(), gap="md", align="center"), self.figures(), gap="lg", role="board.rise2")
+
+    def charts(self):
+        if not self.in_range:
+            return node("activity.none", "empty", variant="inline", text=f"No model has answered in the {self.last.lower()}.")
+        shares = [self.tokens_by_model(), self.tokens_by_worker()]
+        if self.wide:
+            shares = [node("charts.shares", "row", *shares, gap="charts", align="start", grow=RIGHT_SHARE, basis=0)]
+        return node(f"charts:{self.range}", "row" if self.wide else "col", self.tokens_over_time(), *shares,
+                    gap="charts" if self.wide else "lg", align="start" if self.wide else None, role="board.rise2")
+
+    def starts(self, step):
+        return [(self.first_step + i) * self.step for i in range(0, self.bars, step)]
+
+    def time_labels(self, step, most):
+        every = self.label_step
+        while self.shown / every > most:
+            every *= 2
+        return clock_labels(self.starts(step), step * self.step, every, self.now)
+
+    def tokens_over_time(self):
+        """An amount in each period, and which model used it: stacked bars."""
+        roomy = self.v.cols >= ROOM_FOR_EVERY_BAR
+        step = 1 if roomy else 2
+        series = [{"label": name, "values": [sum(map(tokens_used, replies)) for replies in self.in_steps(name, step)]} for name in self.all_models]
+        chart = node(f"tokens:{self.range}.c", "chart", kind="bars", stacked=True, size="lg" if self.wide else "md", unit="tokens",
+                     labels=self.time_labels(step, 6 if roomy else 3), series=series)
+        part = titled("tokens", "Total tokens", "every " + span(self.step * step).replace(" 00m", ""), chart, LEFT_SHARE, self.wide)
+        starts = self.starts(step)
+        return with_cards(part, starts, stacked_cards(series, starts, step * self.step, self.now, short_number, lambda _: "tokens", "No tokens"))
+
+    def tokens_by_model(self):
+        """Parts of a whole: a donut."""
+        used = {name: sum(map(tokens_used, self.by_model.get(name, []))) for name in self.all_models}
+        whole = sum(used.values())
+        if not whole:
+            return None
+        series = [{"label": name, "value": used[name]} for name in self.all_models]
+        size = "lg" if self.v.cols >= ROOM_FOR_EVERY_BAR else "sm" if self.wide else "md"
+        chart = node("share.c", "chart", role="board.whole", kind="donut", size=size, series=series, total=short_number(whole), caption="tokens")
+        return titled("share", "Tokens by model", self.last.lower(), chart, 3 if self.v.cols >= ROOM_FOR_EVERY_BAR else 4, self.wide)
+
+    def tokens_by_worker(self):
+        """Which work uses the most: a ranking, in the colors of the models."""
+        by_worker = {}
+        for r in self.in_range:
+            models = by_worker.setdefault(r["worker"], {})
+            models[name_of(r["model"])] = models.get(name_of(r["model"]), 0) + tokens_used(r)
+        ranked = sorted(((sum(models.values()), worker, models) for worker, models in by_worker.items() if any(models.values())), key=lambda one: (-one[0], one[1]))
+        if not ranked:
+            return None
+        most = ranked[0][0]
+        rows = [self.ranked_worker(worker, models, used, most) for used, worker, models in ranked[:WORKERS_RANKED]]
+        others = ranked[WORKERS_RANKED:]
+        if others:
+            rows.append(node("rank.others", "row", text("rank.others.n", t(count(len(others), "other worker"), "muted"), grow=1, basis=0),
+                             text("rank.others.v", t(short_number(sum(used for used, _, _ in others)), "muted"), role="board.number", wrap="none", basis="content"), gap="md"))
+        return titled("rank", "Tokens by worker", self.last.lower(), node("rank.rows", "col", *rows, gap="md", role="board.rank"), 4, self.wide)
+
+    def ranked_worker(self, worker, models, used, most):
+        id, title = f"rank:{worker}", self.v.worker_title(worker)
+        parts = [(f"paint-{place % 10 + 1}", name, models[name]) for place, name in enumerate(self.all_models) if models.get(name)]
+        bar = [node(f"{id}.{name}", "el", **{"class": color}, grow=tokens / most, basis=0) for color, name, tokens in parts]
+        rest = node(f"{id}.rest", "el", grow=1 - used / most, basis=0) if used < most else None
+        card = hover_card(title, [(color, name, short_number(tokens), tokens / used) for color, name, tokens in sorted(parts, key=lambda part: -part[2])],
+                          (short_number(used), "tokens"), "")
+        return node(id, "col", node(f"{id}.l", "row", text(f"{id}.n", t(title), truncate="end", grow=1, basis=0),
+                                    text(f"{id}.v", t(short_number(used), "strong"), role="board.number", wrap="none", basis="content"), gap="md"),
+                    node(f"{id}.b", "row", *bar, rest, role="board.rank.bar"), gap="sm", role="board.rank.row", hovercard=card)
+
+    def table(self, **size):
+        v = self.v
+        since = {name_of(id): m.get("cost") or 0 for id, m in v.data["model"].items()}
+        number = {"align": "end", "mono": True}
+        cols = [{"id": "name", "head": "Model", "priority": 9, "grow": 1},
+                {"id": "used", "head": "Total", "priority": 8, **number}, {"id": "written", "head": "Written", "priority": 7, **number},
+                {"id": "value", "head": "Value", "priority": 5, **number},
+                {"id": "replies", "head": "Replies", "priority": 4, **number}, {"id": "speed", "head": "Speed", "priority": 3, **number},
+                {"id": "first", "head": "First reply", "priority": 2, **number}, {"id": "errors", "head": "Errors", "priority": 6, **number},
+                {"id": "since", "head": "Since start", "priority": 2, **number}]
+        rows = []
+        for name in self.names:
+            s, busy = self.sums(self.by_model.get(name, [])), name in self.in_use
+            rows.append({"id": name, "cells": {
+                "name": {"text": View.name_spans(name, busy), "icon": MODEL_ICONS.get(name, "sparkle")},
+                "used": short_number(s["used"]) if s["replies"] else "–", "written": short_number(s["written"]) if s["replies"] else "–", "value": dollars(s["value"]) if s["replies"] else "–",
+                "replies": f"{s['replies']:,}" if s["replies"] else "–", "speed": f"{s['speed']:.0f} tok/s" if s["speed"] else "–",
+                "first": f"{s['first']:.1f}s" if s["first"] else "–", "errors": [t(f"{s['errors']:,}", "error" if s["errors"] else "muted")],
+                "since": [t(dollars(since[name]) if name in since else "–", "muted")]}})
+        return node("models.table", "table", cols=cols, rows=rows, **size)
+
+    def feed(self, rows, **size):
+        together = self.v.replies_in_a_row()[:rows]
+        return node("latest", "col", text("latest.head", t("Latest replies", "strong")), node("latest.rows", "col", *map(self.reply, together), gap="sm"), gap="sm", role="board.feed", **size)
+
+    def reply(self, together):
+        v = self.v
+        r, first = together[0], together[-1]
+        id, name = f"reply:{first['worker']}:{first['model']}:{first['t']}", name_of(r["model"])
+        timed = [one for one in together if one.get("ttft") and (one.get("ms") or 0) - one["ttft"] >= ENOUGH_MS_FOR_A_SPEED]
+        ms = sum(one["ms"] - one["ttft"] for one in timed)
+        output, age = sum(map(tokens_written, together)), max(0, v.now - r["t"] / 1000)
+        speed = f"{1000 * sum(map(tokens_written, timed)) / ms:.0f} tok/s" if ms else ""
+        fact = t("error", "error") if r.get("error") else t(speed, "muted")
+        new = age < NEW_REPLY_FOR
+        who = {**t(name, "strong"), "fx": "shimmer"} if new else t(name, "strong")
+        return node(id, "row",
+                    text(f"{id}.n", who, t(f" ×{len(together)}" if len(together) > 1 else "", "muted"), t(f"  {v.worker_title(r['worker'])}", "muted"), truncate="end", grow=1, basis=0),
+                    text(f"{id}.o", t(f"{short_number(output)} tok", "mono"), role="board.number", min={"w": "9ch"}, wrap="none", basis="content"),
+                    text(f"{id}.s", fact, role="board.number", min={"w": "10ch"}, wrap="none", basis="content") if self.wide or r.get("error") else None,
+                    text(f"{id}.t", t("now" if new else span(age), "muted"), role="board.number", min={"w": "4ch"}, wrap="none", basis="content"),
+                    gap="md", align="center", role="board.reply")
+
+    def body(self):
+        if not self.replies:
+            return [*self.limits(), node("activity.none", "empty", icon="chart", title="No model has answered yet",
+                                         text="The replies of workers on other machines are not kept on this Mac." if self.missing else None),
+                    self.table() if self.names else None]
+        if self.wide:
+            below = node("live", "row", self.table(grow=LEFT_SHARE, basis=0) if self.names else None, self.feed(min(max(len(self.names), 6), LATEST_REPLIES), grow=RIGHT_SHARE, basis=0), gap="charts", align="start", role="board.rise3")
+        else:
+            below = node("live", "col", self.table() if self.names else None, self.feed(5), gap="lg", role="board.rise3")
+        return [*self.limits(), self.toolbar(), self.charts(), below]
+
+
 def packets(verb, body, size=60000):
     body, start, options = encode(body), 0, ""
     while len(body) - start > size:
@@ -1028,9 +1849,15 @@ def opening():
     return {"id": SURFACE, "mode": "screen", "title": "Overdrive", "font": "sans", "closable": True}
 
 
+def motion():
+    return {"sf": SURFACE, "name": "motion", "css": MOTION}
+
+
 class Board:
-    def __init__(self, source, hosts, tab, cols, send):
+    def __init__(self, source, hosts, tab, cols, send, limits=None, range="1h", batteries=None):
+        self.range, self.show = range, "all"
         self.source, self.hosts, self.tab, self.cols, self.send = source, hosts, tab, cols, send
+        self.limits, self.batteries = limits or FreshLimits(), batteries or Batteries()
         self.shown, self.frames_sent, self.frames_drawn, self.frames_in_flight = None, 0, 0, 2
         self.visible, self.in_tern, self.next_draw, self.scroll_to_top = True, False, 0, False
         self.last_full_resend = 0
@@ -1041,9 +1868,18 @@ class Board:
         return bool(runs) and all(run.get("state") == "done" for run in runs)
 
     def look(self):
-        if self.source.found_news():
+        if any([self.found_other_hosts(), self.source.found_news(), self.limits.found_news(), self.batteries.found_news()]):
             self.draw_soon()
         self.saw_it_running = self.saw_it_running or not self.every_run_has_ended()
+
+    def found_other_hosts(self):
+        """Machines can be added while the board is open. A file that is being written is read at the next look."""
+        try:
+            hosts = load_hosts()
+        except (OSError, ValueError):
+            return False
+        changed, self.hosts = hosts != self.hosts, hosts
+        return changed
 
     def is_finished(self):
         return self.saw_it_running and self.every_run_has_ended()
@@ -1059,6 +1895,25 @@ class Board:
     def press(self, key):
         if key in "1234":
             self.switch(list(TABS)[int(key) - 1])
+        if key in ("r", "R") and self.tab in ("models", "devices"):
+            self.pick_range(self.neighbour(RANGES, self.range, key == "r"))
+        if key in ("f", "F") and self.tab == "log":
+            self.pick_events(self.neighbour(SHOWN_EVENTS, self.show, key == "f"))
+
+    @staticmethod
+    def neighbour(choices, now, forward):
+        ids = list(choices)
+        return ids[(ids.index(now) + (1 if forward else -1)) % len(ids)]
+
+    def pick_events(self, kind):
+        if kind in SHOWN_EVENTS and kind != self.show:
+            self.show = kind
+            self.draw_soon()
+
+    def pick_range(self, range):
+        if range in RANGES and range != self.range:
+            self.range = range
+            self.draw_soon()
 
     def receive(self, verb, body):
         event = body.get("ev")
@@ -1068,6 +1923,10 @@ class Board:
             self.frames_drawn = max(self.frames_drawn, body["s"])
         if event == "select" and body.get("id") == "tabs":
             self.switch(body.get("item"))
+        if event == "select" and body.get("id") == "range":
+            self.pick_range(body.get("item"))
+        if event == "select" and body.get("id") == "show":
+            self.pick_events(body.get("item"))
         if event == "error" and "op" in body:
             self.resend_everything()
         for field in ("cols", "visible"):
@@ -1091,7 +1950,7 @@ class Board:
         if now < self.next_draw or not self.visible or tern_is_busy:
             return
         self.next_draw = now + SECONDS_BETWEEN_TEXT_REFRESHES
-        tree = View(self.source.data, self.hosts, self.tab, self.cols, now).tree()
+        tree = View(self.batteries.put_into(self.limits.put_into(self.source.data)), self.hosts, self.tab, self.cols, now, self.range, self.show).tree()
         ops = self.ops_towards(tree)
         if self.scroll_to_top:
             ops.append(["scroll", "main", "start"])
@@ -1105,6 +1964,8 @@ def show(board, fd):
     unfinished, next_look = b"", 0
     while True:
         now = time.time()
+        for readings in (board.limits, board.batteries):
+            (readings.seen.set if board.visible else readings.seen.clear)()
         if now >= next_look:
             board.look()
             if board.is_finished():
@@ -1129,7 +1990,7 @@ def show(board, fd):
             next_look = 0
 
 
-def live(source, hosts, tab):
+def live(source, hosts, tab, limits, range, batteries):
     fd = sys.stdin.fileno()
     if not os.isatty(fd):
         die("the board needs a Tern pane; use --record FILE to write a replay")
@@ -1152,16 +2013,17 @@ def live(source, hosts, tab):
         send("q", {"q": "hello", "v": [1], "app": SURFACE})
         sys.stdout.write(ASK_DEVICE_ATTRIBUTES)
         send("o", opening())
-        problem = show(Board(source, hosts, tab, shutil.get_terminal_size().columns, send), fd)
+        send("s", motion())
+        problem = show(Board(source, hosts, tab, shutil.get_terminal_size().columns, send, limits, range, batteries), fd)
     finally:
         close_and_swallow_late_answers()
     if problem:
         die(problem)
 
 
-def record(path, source, hosts, tab, cols):
-    tree = View(source.data, hosts, tab, cols).tree()
-    messages = [("o", opening()), ("f", {"sf": SURFACE, "s": 1, "ops": [["add", "main", SURFACE, None, tree]]})]
+def record(path, source, hosts, tab, cols, range="1h"):
+    tree = View(source.data, hosts, tab, cols, range=range).tree()
+    messages = [("o", opening()), ("s", motion()), ("f", {"sf": SURFACE, "s": 1, "ops": [["add", "main", SURFACE, None, tree]]})]
     with open(path, "w", encoding="utf-8") as f:
         for verb, body in messages:
             f.write(encode({"t": 0, "dir": "out", "verb": verb, "params": {}, "body": body}) + "\n")
@@ -1304,9 +2166,10 @@ def fill_demo(store):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="board.py", description="Shows all active overdrive runs in a Tern pane. Keys: 1-4 switch tabs, q closes.")
+    parser = argparse.ArgumentParser(prog="board.py", description="Shows all active overdrive runs in a Tern pane. Keys: 1-4 switch tabs, r changes the range on Models and Devices, f filters the Log, q closes.")
     parser.add_argument("--run", help="show only this run, also after it has ended")
     parser.add_argument("--tab", choices=list(TABS), default="overview", help="the tab to open with")
+    parser.add_argument("--range", choices=list(RANGES), default="1h", help="the time that the Models and Devices tabs cover")
     parser.add_argument("--record", metavar="FILE", help="write a replay for `tern shot` (surface-play FILE) and exit")
     parser.add_argument("--cols", type=int, default=140, help="the width to record for, in columns (a phone has 53)")
     parser.add_argument("--demo", action="store_true", help="show made-up data")
@@ -1318,10 +2181,18 @@ def main():
                 fill(Store(os.path.join(folder, name, "state.db")))
         runs, hosts = Runs(folder if args.demo else RUNS, args.run), load_hosts()
         runs.found_news()
+        batteries = Batteries()
         if args.record:
-            record(args.record, runs, hosts, args.tab, args.cols)
+            if not args.demo:
+                batteries.read_all(hosts)
+            runs.data = batteries.put_into(runs.data)
+            record(args.record, runs, hosts, args.tab, args.cols, args.range)
         else:
-            live(runs, hosts, args.tab)
+            limits = FreshLimits()
+            if not args.demo:
+                limits.start()
+                batteries.start()
+            live(runs, hosts, args.tab, limits, args.range, batteries)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-import atexit, contextlib, io, os, queue, shutil, subprocess, sys, tempfile, time, unittest, uuid
+import atexit, contextlib, io, json, os, queue, shutil, subprocess, sys, tempfile, time, unittest, uuid
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
@@ -481,6 +481,33 @@ class Crashing(DaemonCase):
 
 
 class Machines(DaemonCase):
+    def test_replies_of_other_machines_are_kept_for_the_board(self):
+        reply = {"t": 1, "kind": "req", "model": "anthropic/claude-opus-5-6", "usage": {"output": 5}}
+        for name, host, kept in (("far", "laptop", True), ("near", "air", False)):
+            self.running(name, wantHost=host)
+            for offset in (900, 900):
+                self.push(self.nodes[host], "inbox", worker=name, items=[reply, {"t": 2, "kind": "turn_end"}], offset=offset)
+            path = os.path.join(common.run_dir(self.run_id), "replies", f"{name}.jsonl")
+            self.assertEqual(os.path.exists(path), kept)
+            if kept:
+                with open(path) as f:
+                    self.assertEqual([json.loads(line) for line in f], [reply])
+
+    def test_cpu_is_kept_as_one_average_per_minute_for_a_day(self):
+        self.time = 60_000_000.0
+        self.start_daemon()
+        self.step()
+        self.daemon.cpu_this_minute.clear()
+        for cpu in (0.2, 0.4):
+            self.push(self.nodes["laptop"], "host", cpu=cpu)
+        self.assertIsNone(self.store.get("cpu", "laptop"))
+        self.time += 60
+        self.push(self.nodes["laptop"], "host", cpu=0.9)
+        self.assertEqual(self.store.get("cpu", "laptop"), {"points": [[1_000_000, 0.3]]})
+        self.time += 24 * 3600
+        self.push(self.nodes["laptop"], "host", cpu=0.9)
+        self.assertEqual(self.store.get("cpu", "laptop"), {"points": [[1_000_001, 0.9]]})
+
     def test_machine_drops_and_returns(self):
         self.running(BOSS)
         self.running("a", wantHost="laptop")

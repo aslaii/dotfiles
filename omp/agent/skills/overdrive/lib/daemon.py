@@ -26,6 +26,7 @@ FETCH_TARGET_LIMIT_S = 60
 STALE_READING_S = 900
 USAGE_POLL_S, USAGE_POLL_BUSY_S, USAGE_BUSY = 300, 60, 0.70
 HISTORY = 60
+MINUTES_OF_CPU_KEPT = 24 * 60
 
 TAKES_MESSAGES = ("running", "idle", "blocked", "held")
 OVER = ("done", "failed")
@@ -523,7 +524,7 @@ class Daemon:
         self.busy, self.later, self.tries = set(), {}, {}
         self.git_locks = {key: threading.Lock() for key in config}
         self.sent_ctl, self.finished_hosts, self.removed = {}, set(), []
-        self.branches_are_swept = False
+        self.branches_are_swept, self.cpu_this_minute = False, {}
         self.caffeinate, self.last_logged, self.quit = None, None, False
         self.log_file = open(os.path.join(self.folder, "daemon.log"), "a", encoding="utf-8")
         for key, conf in config.items():
@@ -739,6 +740,17 @@ class Daemon:
         numbers = {k: message.get(k) for k in ("cpu", "ram", "disk", "cores", "load", "ramGB", "freeGB", "workers", "canCommit")}
         self.store.mutate("host", key, lambda doc: {**doc, **numbers, "at": self.now(),
                                                     "history": (doc["history"] + [message["cpu"]])[-HISTORY:]})
+        self.keep_cpu(key, message["cpu"])
+
+    def keep_cpu(self, key, cpu):
+        """One average for each minute, stored when the minute is over, so that a day of them costs few writes."""
+        minute = int(self.clock() // 60)
+        before, readings = self.cpu_this_minute.get(key, (minute, []))
+        if minute != before:
+            point = [before, round(sum(readings) / len(readings), 3)]
+            self.store.mutate("cpu", key, lambda doc: {"points": [p for p in (doc or {}).get("points", []) if minute - p[0] < MINUTES_OF_CPU_KEPT] + [point]})
+            readings = []
+        self.cpu_this_minute[key] = (minute, [*readings, cpu])
 
     def push_owned(self, key, message):
         same = ("worker", "kind", "ref")
@@ -808,10 +820,20 @@ class Daemon:
             if handle:
                 with self.guard(f"inbox of {worker['name']}"):
                     handle(worker, item)
-        for model, totals in sum_requests([i for i in message["items"] if i.get("kind") == "req"]).items():
+        replies = [i for i in message["items"] if i.get("kind") == "req"]
+        if replies and self.config.get(worker.get("host"), {}).get("ssh"):
+            self.keep_replies(worker["name"], replies)
+        for model, totals in sum_requests(replies).items():
             self.store.mutate("model", model, partial(add_totals, model, totals))
         changed = {k: v for k, v in worker.items() if k not in before or before[k] != v}
         self.store.update("worker", worker["name"], **{**changed, "inboxOffset": message["offset"]})
+
+    def keep_replies(self, name, replies):
+        """The board reads the replies from files, and those of other machines are not on this Mac."""
+        folder = os.path.join(self.folder, "replies")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, f"{name}.jsonl"), "a", encoding="utf-8") as f:
+            f.writelines(json.dumps(reply, separators=(",", ":")) + "\n" for reply in replies)
 
     def item_start(self, worker, item):
         worker.update(pid=item["pid"], sessionId=item.get("sessionId") or worker.get("sessionId"),
