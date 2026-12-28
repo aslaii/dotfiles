@@ -1,4 +1,4 @@
-import atexit, contextlib, io, itertools, json, os, queue, shlex, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, uuid
+import atexit, contextlib, io, itertools, json, os, plistlib, queue, shlex, shutil, signal, subprocess, sys, tempfile, threading, time, unittest, uuid
 from unittest import mock
 
 if "OVERDRIVE_HOME" not in os.environ:
@@ -241,6 +241,20 @@ class ProcessTest(InProcess):
         self.node.op_finish({})
 
         self.assertEqual([alive(p) for p in (daemon.pid, daemon_child, shared.pid)], [True] * 3)
+
+    def test_finish_ends_only_the_omp_helper_of_this_run_on_a_remote_machine(self):
+        setting, value = self.node.omp_state_setting().split("=", 1)
+        with mock.patch.dict(os.environ, {setting: value}):
+            own = self.spawn(SLEEP, "__omp_worker_daemon", tag=(self.run_id, "w"))
+        with mock.patch.dict(os.environ, {setting: value + "0"}):
+            another_runs = self.spawn(SLEEP, "__omp_worker_daemon", tag=(self.run_id + "0", "w"))
+        shared = self.spawn(SLEEP, "__omp_worker_daemon", tag=(self.run_id, "w"))
+
+        self.clean()
+        self.assertTrue(alive(own.pid))
+        self.node.op_finish({})
+
+        self.assertEqual([alive(p.pid) for p in (own, another_runs, shared)], [False, True, True])
 
     @unittest.skipUnless(N.MAC, "Linux finds these through the systemd scope and /proc")
     def test_a_system_program_that_detached_before_any_scan_is_found_by_its_folder(self):
@@ -573,6 +587,38 @@ class FolderTest(InProcess):
             pass
         N.Node(self.run_id, self.out).op_finish({})
         self.assertTrue(os.path.exists(state))
+
+    def test_finish_removes_omps_records_but_not_the_shared_logins(self):
+        home = os.path.join(self.tmp, "home")
+        login = os.path.join(home, ".omp", "agent", "agent.db")
+        rule = os.path.join(home, ".omp", "agent", "rules", "a.md")
+        os.makedirs(os.path.dirname(rule))
+        for path in (login, rule):
+            with open(path, "w") as f:
+                f.write("shared")
+        with mock.patch.dict(os.environ, HOME=home):
+            self.node.make_omp_state()
+            self.node.make_omp_state()
+            state = self.node.omp_state
+            with open(os.path.join(state, "agent", "agent.db")) as f:
+                self.assertEqual(f.read(), "shared")
+            with open(os.path.join(state, "agent", "history.db"), "w") as f:
+                f.write("a prompt")
+            result = self.node.op_finish({})
+        self.assertFalse(os.path.exists(state))
+        self.assertTrue(any(state in x for x in result["removed"]))
+        self.assertTrue(os.path.exists(login) and os.path.exists(rule))
+
+    def test_finish_removes_only_xcode_build_folders_of_its_own_worktrees(self):
+        built = {"mine": os.path.join(self.dir, "wt", "w", "App.xcodeproj"), "other": os.path.join(self.tmp, "App.xcodeproj")}
+        derived = os.path.join(self.tmp, "DerivedData")
+        for name, workspace in built.items():
+            os.makedirs(os.path.join(derived, name))
+            with open(os.path.join(derived, name, "info.plist"), "wb") as f:
+                plistlib.dump({"WorkspacePath": workspace}, f)
+        with mock.patch.object(N, "DERIVED_DATA", derived):
+            self.node.op_finish({})
+        self.assertEqual(os.listdir(derived), ["other"])
 
     def test_finish_on_a_remote_machine_keeps_the_repo_a_kept_worktree_elsewhere_needs(self):
         source, bare = self.make_repo(), self.node.op_repo({})["path"]

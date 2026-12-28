@@ -1,10 +1,15 @@
-import calendar, collections, concurrent.futures, contextlib, fcntl, glob, json, os, pwd, re, shutil, signal, subprocess, sys, tempfile
-import threading, time, traceback, uuid
+import calendar, collections, concurrent.futures, contextlib, fcntl, glob, hashlib, json, os, pwd, re, shutil, signal, subprocess, sys, tempfile
+import plistlib, threading, time, traceback, uuid
 
 import common as C
 
 MAC = sys.platform == "darwin"
 SCRATCH_ROOT = "/tmp/od"
+DERIVED_DATA = "~/Library/Developer/Xcode/DerivedData"
+# What a worker on another machine shares with that machine's own omp: logins, settings and programs, but no records.
+SHARED_OMP_FILES = ("install-id", "credential-key.lock", "natives", "plugins", "puppeteer", "antigravity-cli",
+                    *(f"agent/{name}" for name in ("agent.db", "config.yml", "models.yml", "mcp.json", "lsp.json", "WATCHDOG.yml",
+                                                   "AGENTS.md", "agents", "commands", "extensions", "hooks", "rules", "skills", "tools")))
 TERM_WAIT_S, KILL_WAIT_S = 8, 8
 SESSION_MUST_APPEAR_WITHIN_S = 60
 JOBS_MAY_FINISH_FOR_S = 12
@@ -240,6 +245,27 @@ def mac_tags(table):
         if run_id:
             tags[int(pid)] = (run_id.group(1), worker.group(1) if worker else "")
     return tags
+
+
+def started_with(table, setting):
+    if MAC:
+        lines = (line.split() for line in ps("-axEww", "-o", "pid=,command=").splitlines())
+        return {int(words[0]) for words in lines if setting in words[1:] and int(words[0]) in table}
+    found = set()
+    for pid in table:
+        with contextlib.suppress(OSError), open(f"/proc/{pid}/environ", "rb") as f:
+            if setting.encode() in f.read().split(b"\0"):
+                found.add(pid)
+    return found
+
+
+def build_folders_of(folder):
+    found = []
+    for info in glob.glob(os.path.join(real(DERIVED_DATA), "*", "info.plist")):
+        with contextlib.suppress(OSError, ValueError, plistlib.InvalidFileException), open(info, "rb") as f:
+            if inside(real(plistlib.load(f).get("WorkspacePath", "")), real(folder)):
+                found.append(os.path.dirname(info))
+    return found
 
 
 def orphans_working_in(table, *folders):
@@ -488,7 +514,7 @@ def remove_simulator(ref):
 def temp_roots():
     darwin_user_temp_dir = 65537
     user_temp = os.confstr(darwin_user_temp_dir) if MAC else os.environ.get("TMPDIR", "/tmp")
-    roots = [real(p) for p in ("/tmp", user_temp, "~/Library/Developer/Xcode/DerivedData")]
+    roots = [real(p) for p in ("/tmp", user_temp, DERIVED_DATA)]
     return [root for root in roots if not inside(real("~"), root)]
 
 
@@ -499,6 +525,8 @@ class Node:
         self.run, self.dir, self.out = run_id, C.run_dir(run_id), out
         self.scratch = os.path.join(SCRATCH_ROOT, run_id)
         self.on_owners_mac = os.path.exists(os.path.join(self.dir, "state.db"))
+        # The name is short because omp puts sockets in this folder, and macOS allows them about 100 characters.
+        self.omp_state = os.path.join(C.HOME, "omp", hashlib.sha256(run_id.encode()).hexdigest()[:8])
         self.workers, self.owned, self.since, self.saved = {}, [], time.time(), None
         self.launching, self.announced, self.offsets, self.reports = set(), {}, {}, {}
         self.exits_in_doubt = {}
@@ -701,10 +729,19 @@ class Node:
                 pushed = now
             self.reports[name] = (now, pushed)
 
-    def guard(self, table):
+    def omp_state_setting(self):
+        return f"PI_CONFIG_DIR={os.path.relpath(self.omp_state, real('~'))}"
+
+    def own_omp_helpers(self, table):
+        if self.on_owners_mac:
+            return set()
+        return {p for p in started_with(table, self.omp_state_setting()) if HELPER_OF_ALL_OMP_SESSIONS.search(table[p].command)}
+
+    def guard(self, table, may_end=()):
         tern_pids = {p for p, x in table.items() if TERN_COMMAND.match(x.command)}
         daemon = re.compile(rf"(^|[\s/])daemon\.py\s+{re.escape(self.run)}(\s|$)")
-        shared = [p for p, x in table.items() if HELPER_OF_ALL_OMP_SESSIONS.search(x.command) or daemon.search(x.command)]
+        shared = [p for p, x in table.items()
+                  if p not in may_end and (HELPER_OF_ALL_OMP_SESSIONS.search(x.command) or daemon.search(x.command))]
         return {1} | tern_pids | descendants(table, shared, tern_pids) | self.own_ancestry(table)
 
     @staticmethod
@@ -957,6 +994,8 @@ class Node:
         for folder in ("inbox", "sends", "reports", "briefs", os.path.join("sessions", name)):
             os.makedirs(self.path(folder), exist_ok=True)
         os.makedirs(os.path.join(self.scratch, name), mode=0o700, exist_ok=True)
+        if not self.on_owners_mac:
+            self.make_omp_state()
         cwd = self.make_workspace(m, doc, name, entry)
         if m.get("brief"):
             write_atomic(self.path("briefs", f"{name}.md"), m["brief"])
@@ -975,6 +1014,14 @@ class Node:
         self.save()
         close_blocks(old_session, keep=entry["pane"])
         return {"pane": entry["pane"], "cwd": cwd, "baseSha": entry["base"]}
+
+    def make_omp_state(self):
+        os.makedirs(os.path.join(self.omp_state, "agent"), mode=0o700, exist_ok=True)
+        for name in SHARED_OMP_FILES:
+            source = os.path.join(real("~/.omp"), name)
+            if os.path.exists(source):
+                with contextlib.suppress(FileExistsError):
+                    os.symlink(source, os.path.join(self.omp_state, name))
 
     def make_workspace(self, m, doc, name, entry):
         folder, repo = self.path("wt", name), m.get("repo")
@@ -1028,6 +1075,7 @@ class Node:
         if not self.on_owners_mac:
             # The commits carry the owner's name, so the signing key of another machine must not sign them.
             env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="commit.gpgsign", GIT_CONFIG_VALUE_0="false")
+            env.update([self.omp_state_setting().split("=", 1)])
         if entry["branch"]:
             env.update(OD_BRANCH=entry["branch"], OD_BASE=entry["base"])
         if doc.get("docs") is True:
@@ -1093,7 +1141,8 @@ class Node:
     def reach(self, seeds, worker=None):
         with self.table_lock:
             table = processes()
-            guard, tags = self.guard(table), read_tags(table)
+            helpers_that_end = set() if worker else self.own_omp_helpers(table)
+            guard, tags = self.guard(table, helpers_that_end), read_tags(table)
             foreign = {p for p, (run_id, name) in tags.items() if run_id != self.run or (worker and name not in ("", worker))}
             return {p: table[p] for p in descendants(table, seeds(table, tags, guard), guard | foreign)}
 
@@ -1112,7 +1161,7 @@ class Node:
     def run_leftovers(self):
         def seeds(table, tags, guard):
             tagged = {p for p, (run_id, worker) in tags.items() if run_id == self.run and worker}
-            return tagged | orphans_working_in(table, self.path("wt"), self.scratch)
+            return tagged | self.own_omp_helpers(table) | orphans_working_in(table, self.path("wt"), self.scratch)
         return self.reach(seeds)
 
     def op_clean(self, m):
@@ -1327,6 +1376,14 @@ class Node:
         self.end_and_tell(self.run_leftovers, "other processes of this run", removed, kept)
         if os.path.isdir(self.scratch) and not self.holds_kept_things(self.scratch):
             remove_tree(self.scratch)
+        for folder in build_folders_of(self.path("wt")):
+            (removed if remove_tree(folder) else kept).append(f"Xcode build folder {folder}")
+        if not self.on_owners_mac and os.path.isdir(self.omp_state):
+            text = f"omp's records of this run in {self.omp_state}"
+            if remove_tree(self.omp_state):
+                removed.append(text)
+            else:
+                kept.append(f"{text}: they could not be removed completely")
         if not self.on_owners_mac and inside(real(self.dir), real(C.RUNS)):
             worktrees = self.worktrees_of_own_repo()
             self.remove_run_folder(keep_repo=bool(worktrees))

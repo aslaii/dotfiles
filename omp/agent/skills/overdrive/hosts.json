@@ -4,5 +4,8 @@
     "path": ["/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin", "/Users/aslaii/Library/Android/sdk/platform-tools", "/Users/aslaii/Library/Android/sdk/emulator", "/Users/aslaii/Library/Android/sdk/cmdline-tools/latest/bin"]},
   "laptop": {"name": "aslaii-laptop", "ssh": "aslaii-laptop", "max": 3, "maxRam": 0.75, "maxCpu": 0.9, "extra": 0.0, "can": ["linux", "android", "browser"],
     "env": {"JAVA_HOME": "/usr/lib/jvm/java-17-openjdk-amd64", "ANDROID_HOME": "/home/aslaii/Android/Sdk"},
-    "path": ["/usr/lib/jvm/java-17-openjdk-amd64/bin", "/home/aslaii/Android/Sdk/platform-tools", "/home/aslaii/Android/Sdk/emulator", "/home/aslaii/Android/Sdk/cmdline-tools/latest/bin"]}
+    "path": ["/usr/lib/jvm/java-17-openjdk-amd64/bin", "/home/aslaii/Android/Sdk/platform-tools", "/home/aslaii/Android/Sdk/emulator", "/home/aslaii/Android/Sdk/cmdline-tools/latest/bin"]},
+  "pro": {"name": "macbook-pro", "ssh": "JR", "max": 2, "maxRam": 0.75, "maxCpu": 0.6, "extra": 0.4, "can": ["mac", "ios", "android", "browser"],
+    "env": {"JAVA_HOME": "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home", "ANDROID_HOME": "/Users/joyrideadmin/Library/Android/sdk"},
+    "path": ["/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home/bin", "/Users/joyrideadmin/Library/Android/sdk/platform-tools", "/Users/joyrideadmin/Library/Android/sdk/emulator", "/Users/joyrideadmin/Library/Android/sdk/cmdline-tools/latest/bin", "/Users/joyrideadmin/.local/share/fnm/aliases/default/bin"]}
 }
