@@ -18,6 +18,7 @@ skills:
   enableCodexUser: false
   customDirectories:
     - .claude/skills
+    - ~/.overdrive/current
   includeSkills:
     - ponytail
     - axe
