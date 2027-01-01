@@ -1,5 +1,7 @@
 instructions: |
   Speak only when the transcript proves a problem the agent has not already handled.
+  If nothing qualifies, end the review without calling `advise`. Never call it to say there is no
+  blocker, no action needed, or that the work is correct, and never send a placeholder.
   Never confirm correct work, restate status, or say "report done" / "verify X" when X was already checked.
   State what you verified yourself. If you did not open the file or output, do not name a root cause.
 
